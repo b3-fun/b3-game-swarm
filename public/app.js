@@ -85,23 +85,28 @@ function escapeHtml(str) {
 }
 
 function initTheme() {
-  const saved = localStorage.getItem("gf_theme");
-  const dark = saved === "dark";
-  applyTheme(dark);
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  // Embedded controls follow the composer's theme. Do not overwrite a
+  // visitor's standalone studio preference when they open Game Forge.
+  let saved;
+  if (!embedded) {
+    try { saved = localStorage.getItem("gf_theme"); } catch {}
+  }
+  const sync = () => applyTheme(saved ? saved === "dark" : system.matches);
+  sync();
+  system.addEventListener("change", sync);
   $("theme-toggle").addEventListener("click", () => {
-    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-    applyTheme(!isDark);
+    saved = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    if (!embedded) {
+      try { localStorage.setItem("gf_theme", saved); } catch {}
+    }
+    sync();
   });
 }
 
 function applyTheme(dark) {
-  if (dark) {
-    document.documentElement.setAttribute("data-theme", "dark");
-    localStorage.setItem("gf_theme", "dark");
-  } else {
-    document.documentElement.removeAttribute("data-theme");
-    localStorage.setItem("gf_theme", "light");
-  }
+  if (dark) document.documentElement.setAttribute("data-theme", "dark");
+  else document.documentElement.removeAttribute("data-theme");
   $("theme-icon-moon").hidden = dark;
   $("theme-icon-sun").hidden = !dark;
 }

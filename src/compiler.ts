@@ -993,11 +993,13 @@ export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string, ba
     yellow: "#ffca38", gold: "#e4a129", white: "#fff5df", black: "#172137", orange: "#ff821e",
   };
   const color = "(red|blue|green|purple|pink|yellow|gold|white|black|orange)";
-  const selectedColor = (item: string) => {
-    const match = lower.match(new RegExp(`\\b${color} (?:${item})\\b|\\b(?:${item}) (?:to |are |is )?${color}\\b`));
+  const selectedColor = (item: string, text = lower) => {
+    const match = text.match(new RegExp(`\\b${color} (?:${item})\\b|\\b(?:${item}) (?:to |are |is )?${color}\\b`));
     return match && colors[match[1] || match[2]];
   };
-  const body = selectedColor("car|rover|ship|boat|hull|submarine|sub|craft|vehicle|drone|player");
+  // "Give my ship purple sails" describes the sails, not a purple ship.
+  const hullText = lower.replace(new RegExp(`\\b${color} (?:sails?|canvas|flags?)\\b`,"g"),"");
+  const body = selectedColor("car|rover|ship|boat|hull|submarine|sub|craft|vehicle|drone|player", hullText);
   if (body) spec.assets.hero.body_color = body;
   const sails = selectedColor("sails?|canvas|flags?");
   if (sails && spec.voyage) spec.assets.hero.accent_color = sails;
@@ -1030,7 +1032,7 @@ export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string, ba
     spec.controls_hint = `← → steer · ↑ ↓ speed · Space gust · ${spec.mission_objective}`;
     if (/(big waves|rough|storm|huge waves|high seas|choppy)/.test(lower)) v.swell = 2.4;
     if (/(calm|smooth water|gentle waves)/.test(lower)) v.swell = .28;
-    if (/(more (?:gold|treasure|coins|chests)|double (?:loot|treasure)|riches)/.test(lower)) v.treasure_spacing = Math.max(7, base.voyage.treasure_spacing / 2);
+    if (/(more (?:gold|treasure|coins|chests)|double (?:the |my )?(?:loot|treasure|gold|chests|coins)|riches)/.test(lower)) v.treasure_spacing = Math.max(7, base.voyage.treasure_spacing / 2);
     if (/(more (?:enemy|pirate|rival|ships)|harder|fleet)/.test(lower)) v.rivals = Math.min(8, base.voyage.rivals + 3);
     if (/(peaceful|no (?:enemies|rivals|enemy|pirates)|remove (?:enemies|rivals))/.test(lower)) {
       v.rivals = 0;
@@ -1142,6 +1144,21 @@ export function mergeDepartmentOutputs(
   prompt: string,
   base: CompiledGameSpec = getDefaultGameSpec(spec.genre),
 ): string {
+  // A live edit starts with a complete game. A proposal in an unrelated
+  // department must not reset settings from earlier edits.
+  if (spec.voyage && payloads.some(p => p.role_id.startsWith("mod_"))) {
+    const requested = {
+      world: /\b(?:sky|ocean|sea|landscape|scenery|weather|sunset|dawn|sunrise|sunny|lighting|water|day|night|storm|rain|biome|horizon|world|theme)\b/i,
+      audio: /\b(?:music|audio|sounds?|beat|tempo|bpm|effects|sparks?|trails?|particles?|hud)\b/i,
+      physics: /\b(?:gravity|speed|boost|gust|faster|slower|acceleration|difficulty|easier|harder)\b/i,
+      assets: /\b(?:hull|paint|body|trim|mast|rivals?|fleet|enemies|redesign|reskin)\b/i,
+      qa: /./,
+    };
+    if (!requested[deptId].test(prompt)) payloads = [];
+    if (deptId === "assets" && !/\b(?:hull|body|reskin|redesign)\b/i.test(prompt)) {
+      payloads = payloads.filter(p => !p.role_id.includes("hero"));
+    }
+  }
   if (deptId === "world") {
     for (const { role_id, data } of payloads) {
       if (role_id.includes("biome") && data.biome) {

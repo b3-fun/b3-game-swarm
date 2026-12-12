@@ -341,6 +341,12 @@ test("timed sailing compiles the requested goal and successive edits preserve un
     assert.equal(free.assets.hero.accent_color, "#863acc");
     assert.equal(free.physics.turn_rate, timed.physics.turn_rate);
     assert.match(free.mod_history.at(-1)!.summary, /Timer removed/);
+    const combo = await edit("Give my ship purple sails, double the treasure, set a 90 second clock and turn the sky to sunset.");
+    assert.equal(combo.voyage?.time_limit_s,90);
+    assert.equal(combo.voyage?.treasure_spacing, free.voyage!.treasure_spacing/2);
+    assert.deepEqual(combo.assets.hero.body_color,free.assets.hero.body_color);
+    assert.deepEqual(combo.physics,free.physics);
+    assert.equal(combo.assets.hero.accent_color,"#863acc");
   } finally {
     db.close();
   }
