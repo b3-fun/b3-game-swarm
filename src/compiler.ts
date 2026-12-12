@@ -410,8 +410,8 @@ export function getDefaultGameSpec(genre: GameGenre, customTitle?: string): Comp
     spec.genre_label = "Pirate sailing";
     spec.subtitle = "Treasure passage";
     spec.tagline = "Collect chests, dodge corsairs and ride the wind.";
-    spec.mission_objective = "Bring home eight chests before the kraken takes your ship";
-    spec.controls_hint = "A / D steer · W sail · S slow · Space catch wind · Collect 8 chests";
+    spec.mission_objective = "Collect eight gold chests per voyage";
+    spec.controls_hint = "← → steer · ↑ ↓ speed · Space gust · Collect 8 gold chests";
     spec.action_label = "Catch wind";
     Object.assign(spec.world, {
       biome_name: "Emerald archipelago", sky_top: "#2778be", sky_horizon: "#c0ecf5", sky_bottom: "#a4e4d8",
@@ -433,7 +433,7 @@ export function getDefaultGameSpec(genre: GameGenre, customTitle?: string): Comp
     Object.assign(spec.assets.boss, { name: "The Kraken", scale: 2.1, core_color: "#c34c65" });
     Object.assign(spec.physics, { player_speed: 14, turn_rate: 3.6, spawn_rate: 1, gravity: 9.8, boost_multiplier: 1.65 });
     Object.assign(spec.audio, { trail_color: "#e3ffff", hud_accent: "#ffb734", scale: "dorian", bpm: 118 });
-    spec.voyage = { swell: 1, treasure_spacing: 19, rivals: 3 };
+    spec.voyage = { swell: 1, treasure_spacing: 19, treasure_goal: 8, time_limit_s: 0, islands: 3, rivals: 3 };
     return spec;
   }
   if (genre === "asteroid_siege") {
@@ -978,7 +978,7 @@ export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string, ba
   const speed = base.physics.player_speed;
   if (/\b(slower|slow down|half speed|slower sailing)\b/.test(lower)) {
     spec.physics.player_speed = Math.max(5, Math.round(speed * (/half/.test(lower) ? .5 : .7)));
-  } else if (/\b(faster|speed up|quicker)\b/.test(lower)) {
+  } else if (/\b(faster|speed up|quicker)\b/.test(lower) && !/\b(turn faster|faster turn(?:ing|s)?)\b/.test(lower)) {
     spec.physics.player_speed = Math.min(64, Math.round(speed * 1.35));
   }
   if (/\b(harder|more enemies|more rivals|difficult)\b/.test(lower)) {
@@ -1003,6 +1003,31 @@ export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string, ba
   if (sails && spec.voyage) spec.assets.hero.accent_color = sails;
   if (spec.voyage && base.voyage) {
     const v = spec.voyage;
+    const previousLimit = base.voyage.time_limit_s ?? 0;
+    const duration = lower.match(/\b(\d{1,3}|one|two|three|a)[ -]*(?:more |extra )?(minutes?|mins?|m|seconds?|secs?|s)\b/);
+    if (/\b(?:untimed|endless|unlimited time|no time limit|(?:no|remove|disable|without|turn off) (?:the )?(?:timer|clock|countdown|time limit))\b/.test(lower)) {
+      v.time_limit_s = 0;
+    } else if (duration) {
+      const amount = ({ one: 1, two: 2, three: 3, a: 1 } as Record<string, number>)[duration[1]] ?? Number(duration[1]);
+      const seconds = amount * (duration[2].startsWith("m") ? 60 : 1);
+      const relative = /\b(add|extra|more seconds?|more minutes?|extend by)\b/.test(lower) && !/\b(timer|countdown|time limit)\b/.test(lower);
+      v.time_limit_s = Math.min(900, Math.max(3, seconds + (relative ? previousLimit : 0)));
+    } else if (/\b(more time|longer timer|extend the timer)\b/.test(lower)) {
+      v.time_limit_s = Math.min(900, (previousLimit || 45) + 15);
+    } else if (/\b(timed|countdown|timer|time limit|against the clock|before (?:the )?(?:time|clock|timer) runs? out|beat the clock)\b/.test(lower)) {
+      v.time_limit_s = previousLimit || 60;
+    }
+    const goal = lower.match(/\b(\d{1,2}) (?:gold(?:en)? |treasure )?(?:coins?|chests?|gold|treasures?)\b|\b(?:goal|target) (?:of |to |is )?(\d{1,2})\b/);
+    if (goal) v.treasure_goal = Math.max(1, Number(goal[1] || goal[2]));
+    if (/\b(more|extra|add|many) (?:little |small )?islands?\b/.test(lower)) v.islands = Math.min(6, (base.voyage.islands ?? 3) + 2);
+    if (/\b(fewer|less) islands?\b/.test(lower)) v.islands = Math.max(1, (base.voyage.islands ?? 3) - 2);
+    if (/\b(faster turn(?:ing|s)?|turn faster|sharper turn(?:ing|s)?|tighter steering|responsive steering)\b/.test(lower)) {
+      spec.physics.turn_rate = Math.min(14, base.physics.turn_rate * 1.65);
+    }
+    const amount = v.treasure_goal ?? 8;
+    const objective = `${amount} gold ${amount === 1 ? "chest" : "chests"}`;
+    spec.mission_objective = `Collect ${objective}${v.time_limit_s ? ` in ${v.time_limit_s}s` : " per voyage"}`;
+    spec.controls_hint = `← → steer · ↑ ↓ speed · Space gust · ${spec.mission_objective}`;
     if (/(big waves|rough|storm|huge waves|high seas|choppy)/.test(lower)) v.swell = 2.4;
     if (/(calm|smooth water|gentle waves)/.test(lower)) v.swell = .28;
     if (/(more (?:gold|treasure|coins|chests)|double (?:loot|treasure)|riches)/.test(lower)) v.treasure_spacing = Math.max(7, base.voyage.treasure_spacing / 2);
@@ -1074,7 +1099,7 @@ export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string, ba
     spec.audio.trail_color = "#ffbe0b";
     spec.audio.spark_color = "#ff006e";
     spec.audio.hud_accent = "#f59e0b";
-  } else if (/(moon|lunar|low-gravity|low gravity|zero-g|space)/.test(lower)) {
+  } else if (/(moon|lunar|low-gravity|low gravity|zero-g)/.test(lower) || (!spec.voyage && /space/.test(lower))) {
     spec.world.sky_top = "#030712";
     spec.world.sky_horizon = "#1e1b4b";
     spec.world.fog_color = "#0f172a";
@@ -1083,6 +1108,12 @@ export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string, ba
     spec.world.grid_color = "#818cf8";
     spec.world.landmark_emissive = "#38bdf8";
     spec.physics.gravity = 4.2;
+  }
+
+  const sky = selectedColor("sky|skies");
+  if (sky) {
+    spec.world.sky_top = sky;
+    spec.world.sky_horizon = sky === colors.orange ? "#ffbc74" : sky;
   }
 
   if (/(low-gravity|low gravity|zero-g|moon)/.test(lower)) {
@@ -1293,6 +1324,12 @@ export function diffModChanges(before: CompiledGameSpec, after: CompiledGameSpec
   if (after.voyage && before.voyage) {
     if (after.voyage.kraken === false && before.voyage.kraken !== false) changes.push("Kraken removed");
     if (after.voyage.kraken && before.voyage.kraken === false && !changes.includes("Kraken arriving")) changes.push("Kraken arriving");
+    if ((before.voyage.time_limit_s ?? 0) !== (after.voyage.time_limit_s ?? 0)) {
+      changes.push(after.voyage.time_limit_s ? `${after.voyage.time_limit_s}s timer` : "Timer removed");
+    }
+    if ((before.voyage.treasure_goal ?? 8) !== (after.voyage.treasure_goal ?? 8)) changes.push(`Goal · ${after.voyage.treasure_goal} gold`);
+    if ((before.voyage.islands ?? 3) !== (after.voyage.islands ?? 3)) changes.push(`${after.voyage.islands} islands on course`);
+    if (before.physics.turn_rate !== after.physics.turn_rate) changes.push("Steering changed");
     if (before.voyage.rivals !== after.voyage.rivals) changes.push(`${after.voyage.rivals} rival ships`);
     if (before.voyage.swell !== after.voyage.swell) changes.push(after.voyage.swell > 1 ? "Rough seas" : "Calm seas");
     if (before.voyage.treasure_spacing !== after.voyage.treasure_spacing) changes.push("More treasure");

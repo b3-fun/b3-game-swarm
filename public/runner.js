@@ -37,6 +37,19 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
         }
         const ctx = surface.getContext("2d");
         if (!ctx) throw new Error("Canvas rendering is unavailable.");
+        if (probe) {
+          // A frame with missing scores or a NaN timer still has pixels.
+          // Check player-visible labels, without exporting game data.
+          for (const method of ["fillText", "strokeText"]) {
+            const draw = ctx[method].bind(ctx);
+            ctx[method] = (label, ...args) => {
+              if (label == null || /(?:undefined|NaN|\bInfinity\b|\[object Object\])/.test(String(label))) {
+                throw new Error("Invalid display value. Initialize scores, timers and actors before frame one. Call your setup function once before returning the loop.");
+              }
+              return draw(label,...args);
+            };
+          }
+        }
         const step = new Function("ctx", "W", "H", source)(ctx, 960, 540);
         if (typeof step !== "function") throw new Error("The game needs a frame function.");
         if (probe) {

@@ -166,7 +166,7 @@
                     <strong id="hud-combo">×1</strong>
                   </div>
                   <div class="gf-hud-stat">
-                    <span>Wave</span>
+                    <span id="wave-label">Wave</span>
                     <strong id="hud-wave">1</strong>
                   </div>
                   <div class="gf-hud-stat gf-hud-shield">
@@ -180,6 +180,10 @@
                 </div>
               </div>
 
+              <div class="voyage-outcome" id="voyage-result" hidden>
+                <strong id="voyage-summary" role="status"></strong>
+                <button type="button" class="b3-btn b3-btn-brand" id="voyage-again">Play again</button>
+              </div>
               <!-- Center Progressive Build Overlay (hidden once playable!) -->
               <div class="gf-build-overlay" id="build-overlay" hidden>
                 <div class="gf-build-card">

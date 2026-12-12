@@ -152,6 +152,7 @@ function renderModChips() {
     { label: "Red sails at sunset", prompt: "Red sails at sunset" },
     { label: "Rough seas and a kraken", prompt: "Night storm, rough seas and a kraken" },
     { label: "More treasure", prompt: "Double treasure" },
+    { label: "Time trial", prompt: "Collect 10 gold chests in 45 seconds" },
     { label: "Calm voyage", prompt: "Sunny daylight, calm seas, no kraken and no rivals" },
   ] : appState.meta?.mod_chips || [];
   wrap.innerHTML = chips
@@ -197,7 +198,7 @@ function showExample(preset) {
   renderDepartments(null);
   $("hud-title").textContent = spec.title;
   $("hud-genre").textContent = spec.genre_label;
-  $("combo-label").textContent = spec.voyage ? "Chests" : "Combo";
+  $("combo-label").textContent = spec.voyage ? "Gold" : "Combo";
   $("special-btn").textContent = spec.voyage ? "Wind" : "Action";
   $("wind-status").hidden = !spec.voyage;
   $("hud-controls-hint").textContent = spec.controls_hint;
@@ -243,7 +244,7 @@ function roleSettings(agent, spec) {
       camera_framing:"sky_horizon track_curve", micro_prop:"landmark_density landmark_color"
     };
     if (role==="hazard_planner") return v ? part(v,"swell rivals") : part(a.obstacle,"name shape scale");
-    if (role==="layout_planner" && v) return part(v,"swell treasure_spacing rivals");
+    if (role?.endsWith("layout_planner") && v) return part(v,"islands treasure_spacing treasure_goal time_limit_s rivals");
     return part(w,fields[role] || "biome_name ground_primary ground_secondary weather");
   }
   if (agent.dept_id==="assets") {
@@ -371,6 +372,7 @@ function renderDepartments(run) {
 function setPlayable(ready) {
   for (const id of ["play-controls", "game-footer", "game-score"]) $(id).hidden = !ready;
   $("mod-card").hidden = !ready;
+  if (!ready) $("voyage-result").hidden = true;
 }
 
 function setBuilding(building) {
@@ -418,7 +420,7 @@ function updateTopKpis(run) {
 
   const spec = run.spec;
   if (spec) {
-    $("combo-label").textContent = spec.voyage ? "Chests" : "Combo";
+    $("combo-label").textContent = spec.voyage ? "Gold" : "Combo";
     $("special-btn").textContent = spec.voyage ? "Wind" : "Action";
     $("hud-title").textContent = spec.title || run.display_title;
     $("hud-genre").textContent = spec.genre_label || run.genre;
@@ -561,6 +563,7 @@ async function selectRun(runId) {
   updateTopKpis(run);
   renderHistorySelect();
   appState.engine.enterBlueprintMode();
+  appState.engine.setAutopilot(true);
   appState.engine.loadSpec(run.spec, run.status === "completed" ? "verified" : run.spec.assembly_stage);
   appState.audio.updateSpec(run.spec.audio);
 
@@ -594,6 +597,7 @@ async function startBuild(prompt, presetId = null) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Failed to start build");
 
+    appState.engine.setAutopilot(true);
     setBuilding(true);
     appState.activePresetId = presetId;
     renderPresets();
@@ -626,6 +630,7 @@ async function startLiveMod(modPrompt) {
   if (!appState.activeRun || appState.isBuilding || appState.isModding) return;
   const activity = studioActivity(true);
   appState.isModding = true;
+  appState.engine.pauseVoyage = !!appState.engine.voyage;
   $("history-select").disabled = true;
   $("build-btn").disabled = true;
   $("mod-btn").disabled = true;
@@ -645,11 +650,14 @@ async function startLiveMod(modPrompt) {
     streamRunEvents(data.run.id, true, activity);
   } catch (err) {
     appState.isModding = false;
+    appState.engine.pauseVoyage = false;
     $("history-select").disabled = false;
     $("build-btn").disabled = false;
     $("mod-btn").disabled = false;
     $("mod-btn-label").textContent = "Apply";
-    const feedback = "Could not start the change. Try again.";
+    const feedback = err.message?.startsWith("No change applied")
+      ? "No change applied. Try a timer, more gold, black sails or faster steering."
+      : "Could not start the change. Try again.";
     activity.finish("3D change could not start", "error");
     notifyForge("error", feedback);
     $("mod-status").textContent = feedback;
@@ -834,6 +842,7 @@ function streamRunEvents(runId, isMod, activity) {
       const spec = payload.run?.spec;
       showPatch({spec, mod_entry: spec?.mod_history?.find(m => m.mod_run_id === runId)});
       appState.isModding = false;
+      appState.engine.pauseVoyage = false;
       $("history-select").disabled = false;
       $("build-btn").disabled = false;
       $("mod-btn-label").textContent = "Apply";
@@ -843,6 +852,7 @@ function streamRunEvents(runId, isMod, activity) {
         updateTopKpis(appState.activeRun);
       }
       done();
+      if (embedded && appState.activeRun?.spec?.voyage) $("game-canvas").focus({preventScroll:true});
       notifyForge("edited", appState.activeRun?.spec?.mod_history?.at(-1)?.summary);
       void refreshRunsList().catch(() => {});
       setLiveStatus(`Live · ${appState.meta?.model || "b3os/default"} · 0 active VMs`, "live");
@@ -866,7 +876,8 @@ function streamRunEvents(runId, isMod, activity) {
     setLiveStatus(`Live · ${finalRun.model} · ${payload.active_vms ?? 0} active VMs`, "live");
 
     done();
-    notifyForge("built");
+    if (embedded && finalRun.spec?.voyage) $("game-canvas").focus({preventScroll:true});
+    notifyForge("built", finalRun.spec?.voyage ? `${finalRun.spec.mission_objective}. Choose Play or press an arrow to take the helm.` : "");
     await refreshRunsList().catch(() => {});
   });
 
@@ -875,6 +886,7 @@ function streamRunEvents(runId, isMod, activity) {
     closeEventSource();
     setBuilding(false);
     appState.isModding = false;
+    appState.engine.pauseVoyage = false;
     $("history-select").disabled = false;
     $("build-btn").disabled = false;
     $("mod-btn").disabled = !appState.activeRun;
@@ -912,11 +924,20 @@ async function boot() {
   appState.engine = new GameForge3DEngine($("game-canvas"), {
     onHudUpdate: (st) => {
       $("hud-score").textContent = st.score.toLocaleString();
-      $("hud-combo").textContent = st.treasure == null ? `×${st.combo}` : `${st.treasure}/8`;
-      $("hud-wave").textContent = String(st.wave);
+      const timed = st.remaining != null;
+      $("hud-combo").textContent = st.treasure == null ? `×${st.combo}` : `${st.treasure}/${st.treasureGoal}`;
+      $("wave-label").textContent = timed ? "Time" : "Wave";
+      $("hud-wave").textContent = timed ? `${Math.ceil(st.remaining)}s` : String(st.wave);
+      $("hud-wave").dataset.urgent = String(timed && st.remaining <= 10);
+      $("voyage-result").hidden = !st.outcome || $("game-score").hidden;
       if (st.treasure != null) {
+        const auto = appState.engine.autopilot;
         const wind = st.boostTimer > 0 ? "Full sail" : st.actionCooldown > 0 ? `Wind in ${Math.ceil(st.actionCooldown)}s` : "Wind ready";
-        $("wind-status").textContent = `${Math.round(st.speedKmh / 1.852)} kn · ${wind}`;
+        const direction = st.direction ? (st.direction < 0 ? "← Gold" : "Gold →") : "Gold ↑";
+        $("control-status").textContent = st.outcome || (auto ? (timed ? "Preview" : "Autopilot") : "Playing");
+        $("autopilot-label").textContent = st.outcome ? "Retry" : auto ? "Play" : timed ? "Preview" : "Autopilot";
+        $("wind-status").textContent = st.outcome ? `${st.treasure} gold` : `${direction} · ${wind}`;
+        if (st.outcome) $("voyage-summary").textContent = `${st.outcome} · ${st.treasure}/${st.treasureGoal} gold`;
       }
       const pct = Math.max(0, Math.min(100, Math.round((st.shield / Math.max(1, st.shieldMax)) * 100)));
       $("hud-shield-fill").style.width = `${pct}%`;
@@ -1010,7 +1031,8 @@ async function boot() {
   });
 
   $("autopilot-btn").addEventListener("click", () => {
-    appState.engine.setAutopilot(!appState.engine.autopilot);
+    if (appState.engine.state.outcome) appState.engine.restartGame();
+    else appState.engine.setAutopilot(!appState.engine.autopilot);
     if (!appState.engine.autopilot) {
       $("game-canvas").focus({ preventScroll: true });
       document.querySelector(".gf-viewport-card").scrollIntoView({ block: "nearest" });
@@ -1031,9 +1053,12 @@ async function boot() {
     $("camera-label").textContent = mode === "chase" ? "Chase" : "Tactical";
   });
 
-  $("restart-btn").addEventListener("click", () => {
+  const restart = () => {
     appState.engine.restartGame();
-  });
+    $("game-canvas").focus({preventScroll: true});
+  };
+  $("restart-btn").addEventListener("click", restart);
+  $("voyage-again").addEventListener("click", restart);
 
   $("export-glb-btn").addEventListener("click", async () => {
     const title = appState.activeRun?.spec?.title || "game-forge-3d";

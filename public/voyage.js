@@ -183,7 +183,10 @@ function chest() {
   model.box(0, .1, 0, 1.8, .15, 1.23, "#ffca24");
   for (const x of [-.6, .6]) model.box(x, 0, 0, .19, 1.25, 1.2, "#ffda34");
   model.box(0, .12, .64, .36, .4, .16, "#ffe05b");
-  model.rock(0, 1.55, 0, .3, .5, .3, "#ffb424");
+  // Bright coin above each chest keeps the route legible against the waves.
+  model.solid(new THREE.CylinderGeometry(1, 1, .2, 12), [0, 1.95, 0], [.71, 1, .71], "#ffad08", [Math.PI / 2, 0, 0]);
+  model.solid(new THREE.CylinderGeometry(1, 1, .22, 12), [0, 1.95, 0], [.57, 1, .57], "#ffec60", [Math.PI / 2, 0, 0]);
+  model.box(0, 1.95, .12, .23, .75, .025, "#ff9524");
   return model.mesh();
 }
 
@@ -234,6 +237,12 @@ export class Voyage {
       this.islands.push(m);
       root.add(m);
     }
+    this.reefs = Array.from({ length: 6 }, (_, i) => {
+      const reef = this.islands[i].clone();
+      reef.scale.setScalar(.35);
+      root.add(reef);
+      return reef;
+    });
     const clouds = new Model();
     for (let i = 0; i < 15; i++) {
       const x = 110 * Math.sin(i * 4), z = -80 - i * 3, y = 14 + (i % 4) * 7;
@@ -281,21 +290,34 @@ export class Voyage {
       this.rivals.push(enemy);
     }
     this.configure(spec);
+    this.resetRound(engine, spec);
+  }
+
+  resetRound(engine, spec) {
+    this.caught = this.speed = this.progress = this.injury = 0;
+    this.elapsed = 0;
     this.resetCourse(spec);
     this.monster.visible = false;
     Object.assign(engine.state, { bossActive: false, bossName: spec.assets.boss.name, score: 0, combo: 1, wave: 1, shield: 100,
-      shieldMax: 100, boostTimer: 0, actionCooldown: 0, treasure: 0 });
+      shieldMax: 100, boostTimer: 0, actionCooldown: 0, treasure: 0,
+      treasureGoal: spec.voyage.treasure_goal ?? 8, remaining: spec.voyage.time_limit_s || null,
+      outcome: null, direction: 0, shake: 0 });
     engine.heroVel.set(0, 0, 0);
     engine.heroPos.set(0, 0, 0);
   }
 
   resetCourse(spec) {
-    this.chests.forEach((m, i) => m.position.set(Math.sin(i * 4.13) * 8, .9, -9 - i * spec.voyage.treasure_spacing));
+    this.chests.forEach((m, i) => m.position.set(Math.sin(i * 1.76) * 6.5, .9, -12 - i * spec.voyage.treasure_spacing));
     this.rivals.forEach((m, i) => m.position.set((i % 2 ? -1 : 1) * 7, 0, -21 - i * 15));
   }
 
   configure(spec) {
     this.tide.swell.value = spec.voyage.swell;
+    const count = spec.voyage.islands ?? 3;
+    this.reefs.forEach((reef, i) => {
+      reef.visible = i < count;
+      reef.position.set(i % 2 ? -10 : 10, 0, -34 - i * (144 / count));
+    });
     this.surface.material.color.set(spec.world.ground_primary);
     this.hero.scale.setScalar(spec.assets.hero.scale);
     this.monster.scale.setScalar(spec.assets.boss.scale / 2.2);
@@ -317,12 +339,34 @@ export class Voyage {
     if (spec.voyage.treasure_spacing !== previous.voyage.treasure_spacing) {
       for (const target of this.chests) target.position.z *= spec.voyage.treasure_spacing / previous.voyage.treasure_spacing;
     }
+    const moved = spec.voyage.islands !== previous.voyage.islands;
+    const locations = moved ? null : this.reefs.map(m => m.position.z);
     this.configure(spec);
+    locations?.forEach((z, i) => { this.reefs[i].position.z = z; });
+    engine.state.treasureGoal = spec.voyage.treasure_goal ?? 8;
+    if (spec.voyage.time_limit_s !== previous.voyage.time_limit_s || engine.state.outcome) {
+      this.elapsed = 0;
+      engine.state.remaining = spec.voyage.time_limit_s || null;
+      if (engine.state.outcome) this.resetRound(engine, spec);
+    }
   }
 
   step(g, dt) {
     const { spec, state, heroPos, heroVel, keys } = g;
     const { voyage, physics } = spec;
+    if (state.outcome) return;
+    const timed = Boolean(voyage.time_limit_s);
+    const preview = timed && g.autopilot;
+    if (timed && !preview) {
+      this.elapsed += dt;
+      state.remaining = Math.max(0, voyage.time_limit_s - this.elapsed);
+      if (state.remaining < 1e-8) {
+        state.remaining = 0;
+        state.outcome = "Time’s up";
+        state.speedKmh = 0;
+        return;
+      }
+    }
     const time = state.time;
     let throttle = 1;
     let rudder = 0;
@@ -362,22 +406,29 @@ export class Voyage {
       target.position.z += distance;
       target.rotation.y = Math.sin(i + time) * .5;
       const collected = Math.abs(target.position.z) < 2.7 && Math.abs(heroPos.x - target.position.x) < 2.3;
-      if (collected) {
+      if (collected && !preview) {
         this.caught += 1;
         state.score += state.combo * spec.assets.collectible.value;
         state.combo = Math.min(8, state.combo + 1);
         state.shield = Math.min(100, state.shield + 7);
         state.treasure = this.caught;
+        g.treasurePickup(target.position);
         g.callbacks.onSfx?.("pickup");
       }
       if (collected || target.position.z > 7) {
         if (!collected) state.combo = 1;
         target.position.z -= voyage.treasure_spacing * this.chests.length;
-        target.position.x = 10 * Math.sin(i * 1.8 + state.wave * 2.9 + this.caught);
+        target.position.x = 6.5 * Math.sin(i * 1.8 + state.wave * 2.9 + this.caught);
       }
     }
+    let nearest;
+    for (const target of this.chests) {
+      if (target.position.z < 0 && (!nearest || target.position.z > nearest.position.z)) nearest = target;
+    }
+    const dx = nearest ? nearest.position.x - heroPos.x : 0;
+    state.direction = Math.abs(dx) < 2 ? 0 : Math.sign(dx);
     const hurt = () => {
-      if (wind || this.injury > 0) return;
+      if (preview || wind || this.injury > 0) return;
       this.injury = 1.1;
       state.shake = .52;
       state.shield -= 20;
@@ -390,6 +441,19 @@ export class Voyage {
         state.treasure = 0;
       }
     };
+    for (const reef of this.reefs) {
+      if (!reef.visible) continue;
+      reef.position.z += distance;
+      if (reef.position.z > 15) reef.position.z -= 144;
+      const dx = heroPos.x - reef.position.x;
+      if (dx * dx + reef.position.z ** 2 < 4.4 ** 2) {
+        hurt();
+        this.speed *= .55;
+        const away = -Math.sign(reef.position.x);
+        heroPos.x = reef.position.x + away * 4.5;
+        heroVel.x = away * 5;
+      }
+    }
     for (const [i, rival] of this.rivals.entries()) {
       if (!rival.visible) continue;
       rival.position.z += distance + physics.enemy_speed * dt * .53;
@@ -399,7 +463,12 @@ export class Voyage {
       if (Math.abs(rival.position.z) < 3.3 && Math.abs(heroPos.x - rival.position.x) < 2.52) hurt();
       if (rival.position.z > 7) rival.position.z -= Math.max(75, voyage.rivals * 17);
     }
-    if (this.caught >= 8) {
+    if (this.caught >= state.treasureGoal) {
+      if (timed) {
+        state.outcome = "Treasure secured";
+        state.speedKmh = 0;
+        return;
+      }
       state.wave += 1;
       state.score += 1000;
       state.shield = 100;

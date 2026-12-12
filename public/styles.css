@@ -1008,10 +1008,24 @@ body {
 #sample-badge { white-space:nowrap; }
 
 /* The parent composer owns navigation and editing when embedded. */
-.embedded :is(.gf-topbar, .gf-launch, #sample-tip, #mod-form, #mod-chips, .gf-mod-head) {display:none !important}
+.embedded :is(.gf-topbar, .gf-launch, #sample-tip, #mod-form, #mod-chips, .gf-mod-title, #mod-count, .gf-controls-hint) {display:none !important}
 .embedded .gf-shell {padding:0;gap:8px;width:100%;max-width:none}
 .embedded .gf-main {gap:8px}
 .embedded .gf-viewport-card {border:0;box-shadow:none}
 .embedded .gf-canvas-wrap {max-height:62vh}
-.embedded #mod-card:has(#mod-history:empty) {display:none}
+.embedded #mod-card:has(#inspect-mod[hidden]) {display:none}
+.embedded #mod-card {padding:6px 10px}
+.embedded .gf-mod-status {flex:1 1 180px}
+@media (any-pointer:coarse) {
+  .embedded .gf-canvas-wrap {max-height:min(62vh, max(160px, 100vh - 151px))}
+}
 .embedded .gf-hud-title {display:none}
+
+.voyage-outcome:not([hidden]) {
+  display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap;
+  position:absolute; left:50%; bottom:10%; transform:translateX(-50%);
+  width:max-content; max-width:95%; padding:10px 14px; color:white;
+  background:var(--gf-hud-bg); border:1px solid var(--gf-hud-border);
+  border-radius:14px; backdrop-filter:blur(12px); font-size:15px;
+}
+#hud-wave[data-urgent="true"] { color:#ffba76; }

@@ -224,6 +224,9 @@ export interface CompiledGameSpec {
   voyage?: {
     swell: number;
     treasure_spacing: number;
+    treasure_goal?: number;
+    time_limit_s?: number;
+    islands?: number;
     kraken?: boolean;
     rivals: number;
   };

@@ -1,3 +1,4 @@
+import { preferStudio } from "./routing.js";
 import { mountGame, standaloneGame } from "./runner.js";
 
 const $ = id => document.getElementById(id);
@@ -297,8 +298,7 @@ async function submit(prompt, sample) {
   activate();
   say(prompt, "me");
   $("idea").value = "";
-  // Auto only enters the 3D studio for an unambiguous sailing request.
-  const pirate = /^(?:(?:make|create|build|give|generate)(?: me)? )?(?:a )?(?:3d )?pirate(?: ship| sailing| voyage)?(?: game| simulator)?[.!]?$/i.test(prompt);
+  const pirate = preferStudio(prompt);
   const three = current?.three ?? (sample === "sea" || $("engine").value === "swarm" || ($("engine").value === "auto" && pirate));
   beginActivity(three,sample);
   progress(sample ? "Opening example…" : three ? "Opening the studio…" : "Preparing your game…");

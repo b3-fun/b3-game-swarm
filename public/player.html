@@ -74,8 +74,13 @@ try {
     onHudUpdate(st) {
       const shield = Math.max(0, Math.round(100 * st.shield / Math.max(1, st.shieldMax)));
       get("score").textContent = st.score.toLocaleString();
-      const label = st.treasure == null ? "Wave "+st.wave : st.treasure+"/8 chests";
-      get("progress").textContent = label+" · "+shield+"%";
+      const label = st.treasure == null ? "Wave "+st.wave : st.treasure+"/"+st.treasureGoal+" gold";
+      const clock = st.remaining == null ? "" : " · "+Math.ceil(st.remaining)+"s";
+      get("progress").textContent = label+clock+" · "+shield+"%";
+      if (st.treasure != null) {
+        get("status").textContent = st.outcome || (engine.autopilot ? "Preview" : st.direction < 0 ? "← Gold" : st.direction > 0 ? "Gold →" : "Gold ↑");
+        get("play").textContent = st.outcome ? "Retry" : engine.autopilot ? "Play" : st.remaining == null ? "Autopilot" : "Preview";
+      }
     },
     onAutopilotChange(auto) {
       get("play").textContent = auto ? "Play" : "Autopilot";
@@ -85,7 +90,7 @@ try {
   });
   engine.loadSpec(spec, "verified");
   engine.setAutopilot(true);
-  get("play").onclick = () => engine.setAutopilot(!engine.autopilot);
+  get("play").onclick = () => engine.state.outcome ? engine.restartGame() : engine.setAutopilot(!engine.autopilot);
   get("restart").onclick = () => engine.restartGame();
   get("camera").onclick = () => engine.toggleCameraMode();
   get("sound").onclick = () => {

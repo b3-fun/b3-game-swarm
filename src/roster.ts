@@ -251,7 +251,7 @@ export function findPreset(idOrPrompt?: string | null): GamePreset | undefined {
 }
 
 export function wantsSailing(prompt: string): boolean {
-  return /\b(pirates?|pirate[- ]?ships?|buccaneers?|corsairs?|galleons?|schooners?|sloops?|sailboats?|sailing|sail(?: a)? (?:boat|ship)|tall ships?|naval|nautical|treasure island|sea of thieves)\b/i.test(prompt)
+  return /\b(pirates?|pirate[- ]?ships?|buccaneers?|corsairs?|galleons?|schooners?|sloops?|sailboats?|sailing|sails?(?=.{0,50}\b(?:ships?|boats?|sea|seas|islands?|ocean)\b)|tall ships?|naval|nautical|treasure island|sea of thieves)\b/i.test(prompt)
     && !/\b(space pirates?|spaceships?|starships?|submarines?)\b/i.test(prompt);
 }
 

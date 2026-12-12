@@ -830,13 +830,16 @@ export class GameForge3DEngine {
     if (!parent) return;
     const rect = parent.getBoundingClientRect();
     const w = Math.max(320, Math.floor(rect.width));
-    const h = Math.max(260, Math.floor(rect.height));
+    const h = Math.max(160, Math.floor(rect.height));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
 
   setAutopilot(enabled) {
+    if (this.voyage && this.spec.voyage?.time_limit_s && (this.autopilot !== Boolean(enabled) || this.state.outcome)) {
+      this.voyage.resetRound(this, this.spec);
+    }
     this.autopilot = Boolean(enabled);
     this.callbacks.onAutopilotChange?.(this.autopilot);
   }
@@ -941,6 +944,11 @@ export class GameForge3DEngine {
 
   restartGame() {
     if (!this.spec) return;
+    if (this.voyage) {
+      this.voyage.resetRound(this, this.spec);
+      this.setAutopilot(false);
+      return;
+    }
     this.#rebuildEntities(this.spec);
     this.state.score = 0;
     this.state.combo = 1;
@@ -1272,7 +1280,7 @@ export class GameForge3DEngine {
     this.particles = [];
     this.shockwaves = [];
 
-    this.state.treasure = null;
+    this.state.treasure = this.state.outcome = this.state.remaining = null;
     this.passivePoints = 0;
     this.state.boostTimer = 0;
     this.state.actionCooldown = 0;
@@ -1426,6 +1434,11 @@ export class GameForge3DEngine {
     ring.position.set(x, y, z);
     this.fxGroup.add(ring);
     this.shockwaves.push({ mesh: ring, radius: 1.2, maxRadius, life: 0.55 });
+  }
+
+  treasurePickup(position) {
+    this.#spawnBurst(position.x, 1.8, position.z, 0xffd03a, 18);
+    this.#spawnShockwave(position.x, .6, position.z, 0xffec86, 4);
   }
 
   triggerSpecialAction() {
@@ -1924,7 +1937,7 @@ export class GameForge3DEngine {
     requestAnimationFrame(() => this.#animate());
 
     const now = performance.now();
-    const dt = Math.min(.05, Math.max(.001, (now - this.lastFrame) / 1000));
+    const dt = Math.min(this.voyage ? .25 : .05, Math.max(.001, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
     this.state.time += dt;
 
@@ -1958,7 +1971,7 @@ export class GameForge3DEngine {
         this.entityGroup.scale.setScalar(1);
       }
 
-      if (this.assemblyStage === "live" || this.assemblyStage === "verified") {
+      if (!this.pauseVoyage && (this.assemblyStage === "live" || this.assemblyStage === "verified")) {
         // Substep slow devices to keep steering and collisions consistent.
         const steps = Math.ceil(dt / .017);
         for (let step = 0; step < steps; step++) this.#stepGameplay(dt / steps);

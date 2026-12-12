@@ -304,6 +304,48 @@ test("pirate prompts produce a surface sailing game, distinct from a submarine o
   assert.equal(spec.world.weather, "none");
 });
 
+const sailingBrief = "Make me a pirate ship game where I sail around little islands collecting gold before time runs out. Let me steer with the arrows.";
+
+test("automatic studio routing keeps the supported sailing brief and leaves other mechanics to Canvas", async () => {
+  const { preferStudio } = await import(new URL("../public/routing.js", import.meta.url).href);
+  for (const prompt of [sailingBrief, "a pirate ship game", "Sail through islands collecting gold", "Sailing in a storm with a kraken"]) {
+    assert.equal(preferStudio(prompt), true, prompt);
+    assert.equal(classifyPromptToGenre(prompt).genre, "pirate_voyage");
+  }
+  for (const prompt of ["2-D pirate sailing", "a pirate ship puzzle", "top-down pirate game", "pirate ship with cannon battles", "space pirates", "a racing game", "pirate card game", "sailing simulator with docking and trading"]) {
+    assert.equal(preferStudio(prompt), false, prompt);
+  }
+});
+
+test("timed sailing compiles the requested goal and successive edits preserve unrelated settings", async () => {
+  const { db, orchestrator } = makeTestHarness();
+  try {
+    const original = await orchestrator.launchBuild({ prompt: sailingBrief, swarm_size: 40 }).completion;
+    assert.equal(original.spec.voyage?.time_limit_s, 60);
+    assert.match(original.spec.controls_hint, /8 gold chests in 60s/);
+    const edit = async (mod_prompt: string) =>
+      (await orchestrator.launchLiveMod({ target_run_id: original.id, mod_prompt }).completion).spec;
+    const timed = await edit("Set the timer to 40 seconds, collect 5 gold, add more little islands and turn faster");
+    assert.equal(timed.voyage?.treasure_goal, 5);
+    assert.equal(timed.voyage?.time_limit_s, 40);
+    assert.equal(timed.voyage?.islands, 5);
+    assert.ok(timed.physics.turn_rate > original.spec.physics.turn_rate);
+    const extra = await edit("Give me 15 more seconds and purple sails");
+    assert.equal(extra.voyage?.time_limit_s, 55);
+    assert.equal(extra.voyage?.treasure_goal, 5);
+    assert.equal(extra.assets.hero.accent_color, "#863acc");
+    const free = await edit("Remove the timer and turn the sky orange");
+    assert.equal(free.world.sky_top, "#ff821e");
+    assert.equal(free.voyage?.time_limit_s, 0);
+    assert.equal(free.voyage?.islands, 5);
+    assert.equal(free.assets.hero.accent_color, "#863acc");
+    assert.equal(free.physics.turn_rate, timed.physics.turn_rate);
+    assert.match(free.mod_history.at(-1)!.summary, /Timer removed/);
+  } finally {
+    db.close();
+  }
+});
+
 test("a pirate build accepts successive targeted mods without resetting the previous changes", async () => {
   const { db, client, orchestrator } = makeTestHarness();
   try {

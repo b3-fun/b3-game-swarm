@@ -38,6 +38,7 @@ const STATIC_FILES: Record<string, { filePath: string; contentType: string; bina
   "/studio": { filePath: path.join(PUBLIC_DIR, "index.html"), contentType: "text/html; charset=utf-8" },
   "/forge.css": { filePath: path.join(PUBLIC_DIR, "forge.css"), contentType: "text/css; charset=utf-8" },
   "/forge.js": { filePath: path.join(PUBLIC_DIR, "forge.js"), contentType: "text/javascript; charset=utf-8" },
+  "/routing.js": { filePath: path.join(PUBLIC_DIR, "routing.js"), contentType: "text/javascript; charset=utf-8" },
   "/runner.js": { filePath: path.join(PUBLIC_DIR, "runner.js"), contentType: "text/javascript; charset=utf-8" },
   ...Object.fromEntries(["sea", "orbit", "pairs"].map(name => [`/${name}.webp`, {
     filePath: path.join(PUBLIC_DIR, `${name}.webp`), contentType: "image/webp", binary: true,

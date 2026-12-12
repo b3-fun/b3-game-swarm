@@ -253,3 +253,40 @@ test("repeated format failures switch to a fresh implementation with the origina
   assert.ok(!JSON.stringify(calls[2]).includes("Broken draft"));
   assert.equal(events.at(-1).data.code,snake.replace("dt,input) {","dt,input){"));
 });
+
+test("valid comments and in-game copy cannot trigger browser capability errors", async t => {
+  const ok = draft.replace("let snake", '// Draw the restaurant window. No setTimeout needed.\nconst copy = "Order window";\nlet snake');
+  const { post,calls } = setup(t, () => completion(ok));
+  assert.equal((await post({prompt:"An order matching game"})).status,200);
+  assert.equal(calls.length,1);
+});
+
+test("diagnoses actual platform calls, including escaped identifiers, with a source location", async t => {
+  const { post,calls } = setup(t, (_,n) => completion(n === 1 ?
+    draft.replace("elapsed += dt;", "setTime\\u006fut(() => {},300);") : draft));
+  assert.equal((await post({prompt:"A puzzle"})).status,200);
+  assert.equal(calls.length,2);
+  assert.match(calls[1].messages.at(-1)!.content,/Remove setTimeout on line 3.*countdown/);
+});
+
+test("model-authored order games retain the customer's time limit and editable source", async t => {
+  const config = {title:"Morning Market",accent:"#314560",menu:[
+    {name:"Tea",color:"#705038",shape:"cup"},{name:"Milk",color:"#fffaf0",shape:"bottle"},{name:"Pearls",color:"#110e24",shape:"round"},
+  ]};
+  const {post,calls}=setup(t,(_,n)=>completion(n===1?JSON.stringify(config):draft));
+  const prompt="Serve boba tea to customers. Tap ingredients in order for 45 seconds.";
+  const game=await (await post({prompt})).json() as FreeformGame;
+  assert.equal(game.title,config.title);
+  assert.match(game.code,/"seconds":45/);
+  assert.match(game.code,/Pearls/);
+  assert.equal(game.steps[1].role,"Composer");
+  assert.equal((await post({prompt:"add a tip jar",previous:game.code})).status,200);
+  assert.equal(JSON.parse(calls[1].messages[1].content).previous,game.code);
+});
+test("an incomplete menu falls back to the original freeform brief",async t=>{
+  const {post,calls}=setup(t,(_,n)=>completion(n===1?'{"title":"Cafe","menu":[]}':draft));
+  const prompt="Tap ingredients in order for customers in my coffee shop.";
+  assert.equal((await post({prompt})).status,200);
+  assert.equal(calls.length,2);
+  assert.equal(JSON.parse(calls[1].messages[1].content).prompt,prompt);
+});
