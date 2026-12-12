@@ -56,7 +56,7 @@
   <img src="./assets/stack-comparison.png" alt="B3IQ vs. DIY Stack — Game Forge Swarm" width="880" />
 </p>
 
-<p align="center"><em>Live measured timings on [`game-swarm.b3iq.app`](https://game-swarm.b3iq.app) vs estimated stitched cloud baselines. Full benchmark suite and raw JSON in [b3-fun/b3-platform-benchmarks](https://github.com/b3-fun/b3-platform-benchmarks).</em></p>
+<p align="center"><em>Live measured timings on <a href="https://game-swarm.b3iq.app"><code>game-swarm.b3iq.app</code></a> vs estimated stitched cloud baselines. Full benchmark suite and raw JSON in <a href="https://github.com/b3-fun/b3-platform-benchmarks">b3-fun/b3-platform-benchmarks</a>.</em></p>
 
 <details>
 <summary><strong>View measured swarm vs. legacy cloud breakdown</strong></summary>
