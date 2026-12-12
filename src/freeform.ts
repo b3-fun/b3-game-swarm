@@ -36,14 +36,14 @@ const INSTRUCTIONS = `Make a small, original, playable game from the user's idea
 Return exactly these two comment lines followed by the complete JavaScript function BODY, without Markdown or prose:
 // Title: <original title, 60 characters max>
 // Controls: <objective and actual controls in one plain sentence, 160 characters max>
-The factory body runs ONCE with ctx (Canvas 2D), W=960 and H=540. ctx is already available to every helper through its closure. Never declare a parameter or variable named ctx, W or H. Do not pass ctx as a parameter. State MUST live before the return. Each call to the returned function draws just one frame. Follow this structure, adapting state to the game:
+The factory body runs ONCE with ctx (Canvas 2D), W=960 and H=540. ctx is already available to every helper through its closure. Never declare a parameter or variable named ctx, W or H. Do not pass ctx as a parameter. State and setup calls MUST live before the return. Never put statements after the returned function. Each call to the returned function draws just one frame. Follow this structure, adapting state to the game:
 let score = 0, elapsed = 0;
 const world = { /* initial objects, timers and player here */ };
 return function(dt,input){
   elapsed += dt; // update world, handle input, then draw everything
 };
 dt is the frame duration in seconds. input.time is total elapsed seconds, advanced automatically. input.x and input.y are the last pointer coordinates in pixels even when idle, input.down is held, input.tap is true only on the press frame. input.keys is a dictionary of held KeyboardEvent.code booleans such as input.keys.ArrowLeft, input.keys.KeyA or input.keys.Space. Only use input in the frame or pass it to helpers.
-Design around the requested mechanic and controls. Begin playable with meaningful objects visible on frame one. No menu or blank start state, draw the scene even before input. For puzzles and turn-based games, wait for deliberate actions. Generate a solved board first, then scramble it with legal moves. For path traversal, check bounds and use a visited set, never unbounded recursion. Give immediate feedback and show progress toward the objective.
+Design around the requested mechanic and controls. Begin playable with meaningful objects visible on frame one. Draw everything on frame one. Never wait for a tap to start. No menu, idle or paused state. For puzzles and turn-based games, wait for deliberate actions. Generate a solved board first, then scramble it with legal moves. For path traversal, check bounds and use a visited set, never unbounded recursion. Give immediate feedback and show progress toward the objective.
 Call any setup function once BEFORE returning the frame. Initialize every displayed value. Keep the first level small. Avoid classes and platform APIs including setTimeout and Date. Use dt for every countdown, delay and animation. Prefer simple arrays and functions. Use let for any reassigned variable.
 Separate simulation from rendering. Before returning code, mentally trace these cases:
 1. Restart. Handle restart BEFORE any end-state early return. Only a fresh press on the finished screen may reset a finished game. Reset timers, actors and progress together. A normal play tap must never erase progress.
@@ -98,7 +98,7 @@ function parseDraft(raw: string, diagnostic: Diagnostic): Draft | Issue {
       /[<>\r\n]/.test(title + controls) || typeof code !== "string") return "format";
   // Accept equivalent frame declarations, while retaining the same isolated
   // factory, static environment checks and compile-only validation.
-  const source = advanceClock(unfence(code)
+  const generated = advanceClock(unfence(code)
     // Translate read-only dimension references to the supplied constants.
     // Access to the surface itself remains unsupported.
     .replace(/\bctx\.canvas\.(width|height)\b(?!\s*(?:[-+*/%]?=(?!=)|\+\+|--))/g, (_,d) => d === "width" ? "W" : "H")
@@ -108,6 +108,7 @@ function parseDraft(raw: string, diagnostic: Diagnostic): Draft | Issue {
     .replace(/\breturn\s+\(\s*dt\s*,\s*input\s*\)\s*=>\s*\{/, "return function(dt,input){")
     .replace(/\breturn\s+function\s+(?:frame|tick|draw|step)\s*\(\s*dt\s*,\s*input\s*\)\s*\{/, "return function(dt,input){")
     .replace(/\}\s*;?\s*\/\/[^\n]*$/, "};"));
+  const source = positionSetup(generated);
   const issue = inspectBody(source, true, diagnostic);
   if (issue === "syntax") {
     // An unescaped apostrophe in a label, e.g. 'Time's up!', can persist
@@ -122,6 +123,27 @@ function parseDraft(raw: string, diagnostic: Diagnostic): Draft | Issue {
     }
   }
   return issue ?? { title: title.trim(), controls: controls.trim(), code: source };
+}
+
+// Some drafts put the only call to their setup helper after the factory
+// returns. Move just that known zero-argument call, never arbitrary code.
+function positionSetup(source: string): string {
+  if (!/\b(?:init|setup|reset|start)(?:Game|Level|World|Round)?\s*\(\s*\)\s*;?\s*$/i.test(source)) return source;
+  try {
+    const { body } = parse(source,{ecmaVersion:"latest",allowReturnOutsideFunction:true});
+    const last = body.at(-1);
+    const frame = body.at(-2);
+    if (frame?.type !== "ReturnStatement" || last?.type !== "ExpressionStatement") return source;
+    const call = last.expression;
+    if (call.type !== "CallExpression" || call.arguments.length || call.callee.type !== "Identifier") return source;
+    const name = call.callee.name;
+    if (!body.some(node => node.type === "FunctionDeclaration" && node.id?.name === name &&
+      !node.params.length && !node.async && !node.generator)) return source;
+    if (body.slice(0,-2).some(node => node.type === "ExpressionStatement" &&
+      node.expression.type === "CallExpression" && node.expression.callee.type === "Identifier" &&
+      node.expression.callee.name === name)) return source;
+    return source.slice(0,frame.start)+name+"();\n"+source.slice(frame.start,frame.end);
+  } catch {return source;}
 }
 
 // Some drafts read the example clock for spawns but forget to tick it.
@@ -164,8 +186,9 @@ function inspectBody(source: string, checkGameplay = false, diagnostic: Diagnost
   if (Buffer.byteLength(source) > MAX_CODE_BYTES) return "length";
   if (/<\/?(?:html|!doctype|script|iframe|body|canvas|style|svg|img)\b/i.test(source)) return "environment";
   const tokens: (Token & { value?: unknown })[] = [];
+  let program;
   try {
-    parse(source, { ecmaVersion: "latest", allowReturnOutsideFunction: true, locations: true, onToken: tokens });
+    program = parse(source, { ecmaVersion: "latest", allowReturnOutsideFunction: true, locations: true, onToken: tokens });
   } catch (error) {
     const loc = (error as {loc?: {line:number, column:number}}).loc;
     if (loc) diagnostic.hint = `Check line ${loc.line}, column ${loc.column+1} of the game body.`;
@@ -182,17 +205,22 @@ function inspectBody(source: string, checkGameplay = false, diagnostic: Diagnost
       return "environment";
     }
   }
-  // A standalone prefix rejects early returns, enclosing wrappers and unclosed
-  // initialization blocks. Compile the frame separately to detect trailing code.
-  const frame = /\breturn[ \t]+function[ \t]*\([ \t]*dt[ \t]*,[ \t]*input[ \t]*\)\s*\{/.exec(source);
-  const end = /\}\s*;?\s*$/.exec(source);
-  if (!frame || !end || frame.index >= end.index) return "signature";
-  const init = source.slice(0, frame.index);
-  const body = source.slice(frame.index + frame[0].length, end.index);
+  // Read the real return statement, ignoring comments, strings, line
+  // breaks and a harmless function name. The prefix must still compile
+  // independently, so no earlier return can bypass the frame.
+  const statement = program.body.at(-1);
+  const frame = statement?.type === "ReturnStatement" ? statement.argument : null;
+  if (!statement || !frame || (frame.type !== "FunctionExpression" && frame.type !== "ArrowFunctionExpression") ||
+      frame.async || frame.generator || frame.body.type !== "BlockStatement" || frame.params.length !== 2 ||
+      frame.params[0].type !== "Identifier" || frame.params[0].name !== "dt" ||
+      frame.params[1].type !== "Identifier" || frame.params[1].name !== "input") return "signature";
+  const init = source.slice(0,statement.start);
+  const body = source.slice(frame.body.start+1,frame.body.end-1);
   if (checkGameplay && !/\b(?:let|var|const)\s+/.test(init.replace(/\/\/[^\n]*/g, ""))) return "persistence";
-  if (init.slice(init.lastIndexOf("\n") + 1).includes("//")) return "signature";
+  const readsInput = tokens.some(t=>t.type.label === "name" && t.value === "input" &&
+    (t.start < statement.start || t.start > frame.body.start));
   if (!/\bctx\s*\.\s*(?:fillRect|strokeRect|fill|stroke|fillText|strokeText|putImageData)\s*\(/.test(source) ||
-      !/\binput\b/.test(body)) return "drawing";
+      !readsInput) return "drawing";
   try {
     const strict = '"use strict";\n';
     new Script(strict + init);

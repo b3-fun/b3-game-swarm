@@ -316,3 +316,22 @@ test("accepts canvas size reads but not direct surface access", async t=>{
   assert.equal(calls.length,1);
   assert.equal((await post({prompt:"update the size"})).status,502);
 });
+test("accepts helpers reading input and moves the lone unreachable setup call before the return",async t=>{
+  const raw=`// Title: Night Lights
+// Controls: Tap the bugs.
+let caught=0;
+function resetGame() { caught=0; }
+function update() { if(input.tap) caught++; }
+return function animate(
+  dt, input
+) {
+  update(); ctx.fillText(String(caught),50,50);
+};
+resetGame();`;
+  const {post,calls}=setup(t,()=>completion(raw));
+  const res=await post({prompt:"tap bugs"});
+  assert.equal(res.status,200);
+  const game=await res.json() as FreeformGame;
+  assert.match(game.code,/resetGame\(\);\nreturn function animate/);
+  assert.equal(calls.length,1);
+});
