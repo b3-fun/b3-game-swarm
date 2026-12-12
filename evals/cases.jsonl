@@ -1,0 +1,7 @@
+{"id":"genre-cyber-drift","input":{"check":"genre_compile","preset_id":"neon-tokyo-drift"},"expected":{"contains":"cyber_drift"}}
+{"id":"genre-mars-siege","input":{"check":"genre_compile","preset_id":"mars-asteroid-siege"},"expected":{"contains":"asteroid_siege"}}
+{"id":"genre-citadel-defense","input":{"check":"genre_compile","preset_id":"skyline-citadel-defense"},"expected":{"contains":"citadel_defense"}}
+{"id":"genre-abyssal-run","input":{"check":"genre_compile","preset_id":"abyssal-sub-run"},"expected":{"contains":"abyssal_run"}}
+{"id":"roster-40-60","input":{"check":"roster_integrity"},"expected":{"contains":"40/60"}}
+{"id":"qa-sim-500","input":{"check":"qa_simulation"},"expected":{"contains":"500 ticks"}}
+{"id":"blender-export","input":{"check":"blender_export","preset_id":"neon-tokyo-drift"},"expected":{"contains":"import bpy"}}

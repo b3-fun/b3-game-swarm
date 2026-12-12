@@ -1,0 +1,69 @@
+version: 1
+name: game-swarm
+description: Game Forge Swarm — 40 live AI agents build, 3D-sculpt, sound-score, and playtest a playable 60fps Three.js 3D WebGL game in ~5 seconds across 41 isolated Firecracker microVMs (1 parent + 4x10 pipelined COW forks) on B3IQ.
+
+infer:
+  models:
+    - id: b3os/default
+      kind: chat
+
+sandboxes:
+  - name: builder
+    template: code-interpreter
+    vcpu: 1
+    memory_mib: 512
+
+services:
+  - name: studio
+    description: Game Forge Swarm web studio, 40/60-agent SSE orchestrator, pipelined Firecracker COW fork engine, 8-bot QA physics playtester, 16-agent Live Mod engine, and local Three.js 3D WebGL viewport.
+    build:
+      template: base
+      lockfiles: [package.json, package-lock.json]
+      install: npm ci --omit=dev --no-audit --no-fund
+      egress:
+        mode: allowlist
+        allow: [registry.npmjs.org]
+    command: [node, src/server.ts]
+    env:
+      DATA_DIR: /tmp/game-swarm-data
+      B3IQ_MODEL: b3os/default
+      SANDBOX_TEMPLATE: code-interpreter
+      SANDBOX_VCPU: "1"
+      SANDBOX_MEMORY_MIB: "512"
+      PORT: "8000"
+    ports:
+      - port: 8000
+        access: public
+    readiness:
+      http:
+        port: 8000
+        path: /healthz
+      timeout_s: 120
+    vcpu: 1
+    memory_mib: 512
+    uses:
+      - model/b3os/default
+      - sandbox/builder
+    grant:
+      spend_cap_usd: 15
+    egress:
+      mode: deny
+    restart: on-failure
+    drain_s: 30
+
+evals:
+  - name: game-swarm-smoke
+    description: Verifies all 4 genre compilers, 40/60-agent roster, QA physics simulator, Live Mod merger, Blender Python exporter, and API contract.
+    service: studio
+    cases: evals/cases.jsonl
+    call:
+      port: 8000
+      method: POST
+      path: /api/eval
+    scorers:
+      - name: eval-ok
+        field: $.ok
+        equals: true
+      - name: expected-summary
+        field: $.summary
+        contains: $.expected.contains
