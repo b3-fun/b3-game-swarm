@@ -45,7 +45,7 @@ Open [localhost:8000](http://127.0.0.1:8000). Demo mode supports the included ex
 
 Deploy [b3iq.yaml](./b3iq.yaml) using the button above or run `b3iq apply` from a signed-in CLI. The service uses B3IQ inference and a builder sandbox. SQLite 3D history persists on the studio volume mounted at `/data`. For a local live server set `B3IQ_API_URL` and `B3IQ_API_KEY` in the environment, unset `DEMO_MODE` and run `HOST=127.0.0.1 DATA_DIR=./data/live npm start`.
 
-- `POST /api/create` accepts a JSON `prompt` and optional `previous` Canvas source. The service checks a draft and can request one revision. Generated code runs in a dedicated browser worker inside a sandboxed frame. Review generated code and test the rules before sharing.
+- `POST /api/create` accepts a JSON `prompt` and optional `previous` Canvas source. The service validates the source. The browser playtests 100 frames in a separate worker and can request a repair before replacing your previous version. Generated code runs in a dedicated browser worker inside a sandboxed frame. Review generated code and test the rules before sharing.
 - `POST /api/runs` starts a 3D build. Follow `GET /api/runs/:id/events` or send a `mod_prompt` to `POST /api/runs/:id/mod` to revise it. Open `GET /api/runs/:id/export/game.html` to export the current game.
 - Live builds and edits consume credits. The default port is public. Use public prompts, set spending limits and restrict access for private deployments.
 

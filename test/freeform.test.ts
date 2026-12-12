@@ -206,3 +206,15 @@ test("a draft that resets all state inside every frame must be revised", async t
   assert.equal(calls.length, 2);
   assert.equal((await res.json() as FreeformGame).code, snake);
 });
+
+test("browser failures are bounded data and include the original prompt on repair", async t => {
+  const { calls, post } = setup(t, () => completion(draft));
+  const prompt = "build snake";
+  const res = await post({ prompt, previous: snake, failure: "ctx.clearRect is not a function" + "x".repeat(500) });
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(calls[0].messages[1].content), {prompt, previous: snake});
+  const issue = calls[0].messages[2];
+  assert.equal(issue.role, "user");
+  assert.ok(issue.content.includes("ctx.clearRect"));
+  assert.ok(!issue.content.includes("x".repeat(160)));
+});

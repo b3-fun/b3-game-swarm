@@ -1,11 +1,11 @@
 // This function is also serialized into the standalone file. Keep it self-contained.
-export function mountGame(container, code, { onReady, onError } = {}) {
+export function mountGame(container, code, { onReady, onError, probe = false } = {}) {
   // The only execution of generated source is in this dedicated worker. The
   // program is sent as data, never interpolated into trusted JS or HTML.
   function gameWorker() {
     // The serialized worker is a classic script. Keep its caller frames private.
     "use strict";
-    self.onmessage = ({ data: { surface, source, channel } }) => {
+    self.onmessage = ({ data: { surface, source, channel, probe } }) => {
       self.onmessage = null;
       const reply = channel.postMessage.bind(channel);
       const truncate = Function.prototype.call.bind(String.prototype.slice);
@@ -39,6 +39,20 @@ export function mountGame(container, code, { onReady, onError } = {}) {
         if (!ctx) throw new Error("Canvas rendering is unavailable.");
         const step = new Function("ctx", "W", "H", source)(ctx, 960, 540);
         if (typeof step !== "function") throw new Error("The game needs a frame function.");
+        if (probe) {
+          // Disposable playtest. The sandbox and parent watchdog are identical
+          // to the real player. The actual game starts with fresh state.
+          for (let i = 0; i < 100; i++) {
+            const result = step(0.05, {
+              time: (i + 1) / 20, x: 300 + 4 * i, y: 270,
+              down: i >= 8 && i < 18, tap: i === 8 || i === 72,
+              keys: { ArrowLeft: i > 25 && i < 40, Space: i === 45 },
+            });
+            if (typeof result?.then === "function") throw new Error("Game frames must be synchronous.");
+          }
+          reply("painted");
+          return;
+        }
         channel.onmessage = ({ data: { dt, input } }) => {
           try {
             const result = step(dt, input);
@@ -149,7 +163,7 @@ export function mountGame(container, code, { onReady, onError } = {}) {
           else tick = requestAnimationFrame(draw);
         };
         watchdog(3000);
-        worker.postMessage({ surface, source: event.data, channel }, [surface, channel]);
+        worker.postMessage({ surface, source: event.data.source, probe: event.data.probe, channel }, [surface, channel]);
       } catch (error) {
         finish(error.message || "Game initialization failed.");
       }
@@ -191,7 +205,7 @@ export function mountGame(container, code, { onReady, onError } = {}) {
       clearTimeout(timer);
       if (data?.error) return fail(data.error);
       if (data === "ready") {
-        if (document.activeElement === document.body || document.activeElement?.tagName === "BUTTON") {
+        if (!probe && (document.activeElement === document.body || document.activeElement?.tagName === "BUTTON")) {
           frame.focus({ preventScroll: true });
         }
         onReady?.();
@@ -200,7 +214,7 @@ export function mountGame(container, code, { onReady, onError } = {}) {
     const policy = `default-src 'none'; script-src 'nonce-${nonce}' 'unsafe-eval'; style-src 'nonce-${nonce}'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'`;
     frame.onload = () => {
       frame.onload = null;
-      frame.contentWindow.postMessage(String(code), "*", [port2]);
+      frame.contentWindow.postMessage({ source: String(code), probe }, "*", [port2]);
     };
     frame.srcdoc = `<!doctype html><html lang="en"><head>
       <meta http-equiv="Content-Security-Policy" content="${policy}">

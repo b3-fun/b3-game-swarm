@@ -150,6 +150,47 @@ async function fetchGame(url, options = {}) {
   if (!res.ok) throw new Error(data.detail || "Build unavailable. Try again shortly.");
   return data;
 }
+function playtest(code) {
+  // Leave the previous version running until the replacement passes.
+  const host = document.createElement("div");
+  host.hidden = true;
+  document.body.append(host);
+  let test;
+  return new Promise((resolve, reject) => {
+    test = mountGame(host, code, {
+      probe:true, onReady:resolve, onError:message => reject(new Error(message)),
+    });
+  }).finally(() => {
+    test?.stop();
+    host.remove();
+  });
+}
+
+async function generate(prompt, previous) {
+  let failure;
+  for (let i = 0; i < 2; i++) {
+    const result = await fetchGame("/api/create", {
+      method:"POST", headers:{"content-type":"application/json"},
+      body:JSON.stringify({prompt,previous,failure}),
+    });
+    if (result.mode !== "live") return result;
+    progress("Playtesting…");
+    try {
+      await playtest(result.code);
+      if (failure) result.steps.push({role:"Repair",summary:"Revised the draft after a player error."});
+      result.steps.push({role:"Player",summary:"Ran 100 frames with pointer and keyboard input in an isolated browser worker."});
+      return result;
+    } catch (error) {
+      if (/browser|OffscreenCanvas|startup timed out/i.test(error.message)) throw error;
+      if (failure) break;
+      previous = result.code;
+      failure = error.message.slice(0,160) || "Runtime error";
+      progress("Fixing a playtest error…");
+    }
+  }
+  throw new Error("The new version stopped during playtesting. Try a smaller change.");
+}
+
 function openStudio() {
   if (studio?.studio) return Promise.resolve(studio.studio);
   $("stage").classList.add("three");
@@ -212,10 +253,7 @@ async function submit(prompt, sample) {
       show(v);
       record(v);
     } else {
-      const result = sample ? await fetchGame("/api/example/" + sample) : await fetchGame("/api/create", {
-        method:"POST", headers:{"content-type":"application/json"},
-        body:JSON.stringify({prompt, previous:current?.code}),
-      });
+      const result = sample ? await fetchGame("/api/example/" + sample) : await generate(prompt, current?.code);
       const version = (thread.versions.at(-1)?.version || 0) + 1;
       const message = sample ? "Playable example. Try changing the rules or colors." :
         current ? "Updated from version " + current.version + "." : "Ready to play.";
