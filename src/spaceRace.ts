@@ -53,15 +53,45 @@ export function spaceRaceBrief(text:string, previous="") {
     !/\b(?:space ?ships?|star ?ships?|rockets?|spacecraft|space racers?|space rac(?:e|ing)|galactic race|spaceship racing)\b/.test(prompt))) return null;
   if (/\b(?:3d|online|networked|remote|lobby|invites?|realistic|side ?scroll\w*|horizontal|turn based|drag race|weapons?|shoot\w*|combat|missiles?|defen[cs]e|aliens?|lasers?|enemies|bullets?|boss|platform\w*|free roam|open world|pirates?|cars?|boats?|horses?|puzzles?|buildings?|co ?op|power ?ups?|fuel|gravity|gravity wells?|rpg|battle|strategy|cards?|levels?|ships? selection|shop|quizzes|quiz|trivia|history|currenc(?:y|ies)|coins?|cities|upgrades?|endless|time trial|without obstacles|no (?:rocks|obstacles|asteroids)|track editor|(?:[3-9]|three|four) players?)\b/.test(prompt)) return null;
   if (old && !requestedPlayers(text) && !/\b(?:speed|fast\w*|slow\w*|easier|harder|laps?|course|pace|gates?|stars?|sky|sunset|dusk|aurora|nebula|theme|rename|layout|pattern|gold|white|colou?rs?|palette|red|blue|pink|cyan|yellow|purple|green|orange|teal|title)\b/.test(prompt)) return null;
-  return `Design a top-down split-screen space race. Each pilot steers left and right through golden boosts and around asteroids. For incompatible requests output CUSTOM. Otherwise return only JSON with an original short title, sky (nebula, dusk or aurora), colors (two distinct bright #RRGGBB hulls), pace (195–410), laps (1–5), players (1 vs CPU, 2 local), gates (10–24 digits 1–5, at least three distinct digits, alternate nearby lanes). No commentary.
+  return `Design a top-down split-screen space race. Each pilot steers left and right through golden boosts and around asteroids. For incompatible requests output CUSTOM. Otherwise return only JSON with an original short title, sky (nebula for purple, dusk for sunset, aurora for teal), colors (two distinct bright #RRGGBB hulls), pace (195–410), laps (1–5), players (1 vs CPU, 2 local), gates (10–24 digits 1–5, at least three distinct digits, alternate nearby lanes). No commentary.
 ${old ? "Edit only the requested settings on "+JSON.stringify(old) : "Design a new course in this format "+JSON.stringify(sample)}`;
+}
+
+// A saved race has a canonical header and a byte-for-byte known game body.
+// Only handle fully understood settings here. Any additional request still
+// receives the complete source in normal generation.
+export function explicitRaceEdit(text:string,previous:string) {
+  const old=prior(previous);
+  if(!old)return null;
+  const extra=text.toLowerCase().replace(/[-_]/g," ")
+    .replace(/\b(?:[1-5]|one|two|three|four|five)\s*laps?\b/g,"")
+    .replace(/\b(?:two|2|one|1|single) players?\b/g,"")
+    .replace(/\b(?:on|same|screen|we|have|one|keyboard|keyboards|i['’]d|love|want|use|two|fingers?|touch|my|our|tablet|phone|too|instead|share|shared|device)\b/g,"")
+    .replace(/\b(?:pink|red|blue|cyan|orange|teal|green|purple|white|gold|yellow) ship for p[12]\b/g,"")
+    .replace(/\b(?:local|multiplayer|2p|1p|solo|vs|versus|against|cpu|computer|bot|ai|sunset|dusk|aurora|nebula|purple|sky|faster|slower|harder|easier)\b/g,"")
+    .replace(/\b(?:keep|it|but|make|please|could|can|you|give|me|us|change|the|to|this|race|with|and|a|an|for|switch|mode|now|set|let|play|try|go|more|little|bit|both|racing)\b/g,"");
+  if(/[\p{L}\p{N}]/u.test(extra))return null;
+  return spaceRaceDraft(text,JSON.stringify(old),previous);
 }
 
 export function spaceRaceDraft(text:string, content:string, previous="") {
   if (!spaceRaceBrief(text,previous)) return null;
   const old=prior(previous);
   let next;
-  try {next=parseCourse(JSON.parse(content.trim().replace(/^```(?:json)?\s*|\s*```$/gi,"")));}
+  try {
+    const settings=JSON.parse(content.trim().replace(/^```(?:json)?\s*|\s*```$/gi,""));
+    if (!settings || typeof settings!=="object" || Array.isArray(settings))return null;
+    const data={...old,...settings};
+    if(typeof data.sky==="string"){
+      const sky=data.sky.toLowerCase();
+      data.sky=sky==="sunset"?"dusk":sky==="purple"?"nebula":sky;
+    }
+    for(const field of ["pace","laps","players"]){
+      if(typeof data[field]==="string" && /^\d+$/.test(data[field]))data[field]=Number(data[field]);
+    }
+    if(Array.isArray(data.gates)&&data.gates.every((n:unknown)=>typeof n==="number" && Number.isInteger(n) && n>=1 && n<=5))data.gates=data.gates.join("");
+    next=parseCourse(data);
+  }
   catch {return null;}
   if (!next) return null;
   const course = {...(old || next)};
@@ -81,9 +111,11 @@ export function spaceRaceDraft(text:string, content:string, previous="") {
   if(laps) course.laps=Number(laps)||["","one","two","three","four","five"].indexOf(laps);
   if (/sunset|dusk/.test(prompt)) course.sky="dusk";
   if (/aurora/.test(prompt)) course.sky="aurora";
-  if (/nebula/.test(prompt)) course.sky="nebula";
-  const colors = prompt.match(/\b(blue|teal|cyan|orange|pink|red|purple|green|gold|yellow|white)\b/g);
-  if (colors && !/sky|stars?/.test(prompt)) {
+  if (/nebula|purple sky|sky (?:to |is )?purple/.test(prompt)) course.sky="nebula";
+  const shipText=prompt.replace(/\b(?:blue|teal|cyan|orange|pink|red|purple|green|gold|yellow|white) (?:sky|stars?|gates?|rings?)\b/g,"")
+    .replace(/\b(?:sky|stars?|gates?|rings?) (?:to |is )?(?:blue|teal|cyan|orange|pink|red|purple|green|gold|yellow|white)\b/g,"");
+  const colors = shipText.match(/\b(blue|teal|cyan|orange|pink|red|purple|green|gold|yellow|white)\b/g);
+  if (colors) {
     const [a,b]=colors.map(c=>palette[c]);
     const right=/\b(?:right|p2|second|player 2)\b/.test(prompt);
     const base=old?.colors??next.colors;

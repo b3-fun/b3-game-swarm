@@ -1,9 +1,10 @@
-import { requestedPlayers, spaceRaceBrief, spaceRaceDraft } from "./spaceRace.ts";
+import { explicitRaceEdit, requestedPlayers, spaceRaceBrief, spaceRaceDraft } from "./spaceRace.ts";
 import { courseBrief, courseDraft } from "./course.ts";
 import { networkBrief, networkDraft } from "./network.ts";
 import { orderBrief, orderDraft } from "./orders.ts";
 import { parse, type Token } from "acorn";
 import { compileFunction, Script } from "node:vm";
+import { setTimeout as wait } from "node:timers/promises";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { B3IQError, HttpB3IQClient, type ChatMessage } from "./b3iq.ts";
@@ -300,6 +301,36 @@ function playabilityIssue(body: string): Issue | null {
   return null;
 }
 
+// Catch a missing movement axis even when the scripted player never reaches
+// the branch. Only flag names with no binding anywhere in the program.
+function missingAxis(program: import("acorn").Program) {
+  const nodes=setupNodes(program), bound=new Set<string>(), metadata=new Set<SetupNode>();
+  function bind(pattern:SetupNode|null|undefined){
+    if (!pattern) return;
+    if (pattern.type==="Identifier") bound.add(pattern.name);
+    if (pattern.type==="ArrayPattern") pattern.elements.forEach(bind);
+    if (pattern.type==="ObjectPattern") for(const p of pattern.properties) bind(p.type==="Property"?p.value:p);
+    if (pattern.type==="RestElement") bind(pattern.argument);
+    if (pattern.type==="AssignmentPattern") bind(pattern.left);
+  }
+  for(const n of nodes){
+    if (n.type==="MemberExpression" && !n.computed) metadata.add(n.property);
+    if (n.type==="Property" && !n.computed && !n.shorthand) metadata.add(n.key);
+    if (n.type==="MethodDefinition" && !n.computed) metadata.add(n.key);
+    if (n.type==="UnaryExpression" && n.operator==="typeof") metadata.add(n.argument);
+    if (n.type==="VariableDeclarator" || n.type==="ClassDeclaration") bind(n.id);
+    if (n.type==="CatchClause") bind(n.param);
+    if (n.type==="FunctionDeclaration" || n.type==="FunctionExpression" || n.type==="ArrowFunctionExpression") {
+      if (n.type!=="ArrowFunctionExpression") bind(n.id);
+      n.params.forEach(bind);
+    }
+  }
+  for(const n of nodes){
+    if(n.type!=="Identifier" || !/^(?:move|jump|vel(?:ocity)?|speed|accel|target|delta|offset|start|end|player|dir|pos|d|v)[xy]$/i.test(n.name) || bound.has(n.name))continue;
+    if(!metadata.has(n))return n;
+  }
+}
+
 // Compile only. Never run model code in the service. These are contract checks,
 // not a security boundary. The player still needs its own isolated runtime.
 function inspectBody(source: string, checkGameplay = false, diagnostic: Diagnostic = {}): Issue | null {
@@ -349,6 +380,11 @@ function inspectBody(source: string, checkGameplay = false, diagnostic: Diagnost
   } catch {
     return "syntax";
   }
+  const missing=checkGameplay && missingAxis(program);
+  if (missing) {
+    diagnostic.hint = `Undeclared movement coordinate ${missing.name} on line ${missing.loc?.start.line}. Declare and initialize each axis in scope before use.`;
+    return "controls";
+  }
   if (checkGameplay && omittedSetup(program) !== undefined) {
     diagnostic.hint = "An unused setup helper fills an empty collection. Initialize it once before returning the frame, supplying any required arguments.";
     return "persistence";
@@ -362,6 +398,22 @@ function needsScroll(prompt: string): boolean {
   if (/\b(?:platformer|puzzle|maze|turn.based|stop|wait|left|right|arrows?|wasd|idle|top.down|free.roam|rhythm)\b/i.test(prompt)) return false;
   return /\b(?:endless runner|auto[- ]?(?:running|runner|scrolling))\b/i.test(prompt)
     || (/\b(?:hop|jump|leap)(?:ping|ing|s)? over\b/i.test(prompt) && /\b(?:space(?:bar)?|tap|one.button)\b/i.test(prompt));
+}
+
+// The public diagnostic is allowlisted. Provider details may contain request
+// text or account information. Only retry pre-generation capacity rejections.
+const capacityCodes = new Set(["concurrency_limited","no_capacity","model_unavailable","service_unavailable",
+  "node_unavailable","model_busy","server_overloaded","overloaded","http_503","http_502","http_429"]);
+function canRetry(err:B3IQError) {
+  return [429,500,502,503].includes(err.status) && capacityCodes.has(err.code) && (err.retryAfterMs ?? 0)<=2000;
+}
+function inferenceIssue(err:B3IQError) {
+  if (err.status===401 || err.status===403) return {error:"inference_access", detail:"The builder cannot access inference. Check the deployment credentials."};
+  if (err.status===402 || ["insufficient_credits","insufficient_quota"].includes(err.code)) return {error:"inference_quota", detail:"The builder has reached its inference budget."};
+  if (err.status===429 || err.code==="rate_limited") return {error:"inference_busy", detail:"Inference is busy. Wait a minute before trying again."};
+  if (err.code==="stream_interrupted") return {error:"stream_interrupted", detail:"The model stopped streaming. Your previous version is unchanged."};
+  if (capacityCodes.has(err.code) || err.status===503) return {error:"inference_capacity", detail:"No inference capacity is available. Try again shortly."};
+  return {error:"inference_failed", detail:"The model service could not complete this build. Try again shortly."};
 }
 
 export function registerFreeform(app: Hono, config: AppConfig): void {
@@ -416,6 +468,14 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
         const signal = AbortSignal.any([controller.signal, c.req.raw.signal, AbortSignal.timeout(Math.min(130_000, 3 * config.inferTimeoutMs))]);
         // A supported mechanic uses generated art direction and content with a
         // tested game loop. Revisions always receive the full playable source.
+        const direct = !failure && previous && explicitRaceEdit(prompt,previous);
+        if(direct && !inspectBody(direct.code,true)){
+          notify("Composer","Updated the race settings","Edited the existing course without a model call.","success");
+          notify("Compiler","Game loop verified","Checked syntax and controls.","success");
+          return c.json({...direct,mode:"live",steps:[
+            {role:"Composer",summary:"Updated the existing race without a model call."}
+          ]} satisfies FreeformGame);
+        }
         const race = !failure && spaceRaceBrief(prompt,previous);
         const route = !race && players!==2 && !previous && !failure ? networkBrief(prompt) : null;
         const recipe = !race && players!==2 && !previous && !failure && !route ? orderBrief(prompt) : null;
@@ -447,7 +507,9 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
           advice.push("Check the failing object's initialization and all helper arguments. Seed actors before frame one. Never read a first or last item from an empty list. Iterate backwards when removing objects and never reuse a removed index.");
         }
         if (/\b(?:puzzle|grid|tiles?|tetris|board|maze)\b/i.test(prompt)) {
-          advice.push("For a grid, use square cells with margin inside a centered board. Use the same origin and size for hit-testing. Keep labels outside the grid. Highlight valid moves and the connected path. Draw thick shapes with rounded corners. For a rotation puzzle, store connections as N=1 E=2 S=4 W=8. Rotate clockwise via ((mask<<1)&15)|(mask>>3). Start with a continuous winding route. Use both sides of each edge to check connections and draw lines from the center to each open side.");
+          if (/\bhex(?:es|agon(?:al)?s?)?\b/i.test(prompt)) {
+            advice.push("For hexagonal grids, build one flat list of valid cells with axial integer q,r. Neighbors differ by [1,0], [0,1], [1,-1] or their negatives. Ignore off-board neighbors before reading properties. Share cell centers between drawing and tap selection. Begin with both players able to move, show legal tiles, pass blocked turns and finish if neither player can move.");
+          } else advice.push("For a grid, use square cells with margin inside a centered board. Use the same origin and size for hit-testing. Keep labels outside the grid. Highlight valid moves and the connected path. Draw thick shapes with rounded corners. For a rotation puzzle, store connections as N=1 E=2 S=4 W=8. Rotate clockwise via ((mask<<1)&15)|(mask>>3). Start with a continuous winding route. Use both sides of each edge to check connections and draw lines from the center to each open side.");
         }
         if (/\b(?:orders?|restaurant|ingredients?|recipes?|sequence|match(?:ing)?|customers?)\b/i.test(prompt)) {
           advice.push("Use explicit, visible choices. For sequence or order matching, show the required sequence as labeled icons, mark completed steps and display the next action. Share one list of tile positions between drawing and hit-testing. Allow a mistake to be corrected. Initialize the first round before returning the loop. Keep feedback onscreen using dt.");
@@ -465,6 +527,7 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
         const maxDrafts = streaming && !failure ? 3 : 2;
         let reason: Issue = "format";
         let lastIssue: Issue | undefined;
+        let capacityRetries=0;
         for (let attempt = 0; attempt < maxDrafts; attempt++) {
           signal.throwIfAborted();
           const now = Date.now();
@@ -483,6 +546,7 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
           if (brief) notify("Inference","Designing game content",config.model);
           else notify("Inference", attempt || failure ? "Revising the draft" : previous ? "Editing your game" : "Generating game code", config.model);
           let last = 0;
+          let retryAfterMs=0;
           const result = await client.chatCompletion({
             onProgress: streaming ? (characters, lines) => {
               if (brief || (last && characters - last < 1000)) return;
@@ -492,8 +556,21 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
             model: config.model, messages: task, temperature: attempt ? 0.25 : 0.55, max_tokens: brief ? 700 : MAX_TOKENS, signal,
           }).catch(err => {
             if (err instanceof B3IQError && err.code === "empty_completion") return { content: "", completion_tokens: 0 };
+            if (err instanceof B3IQError && canRetry(err) && capacityRetries < 2) {
+              retryAfterMs = err.retryAfterMs ?? 0;
+              return null;
+            }
             throw err;
           });
+          if (!result) {
+            // Keep the same task, including a structured design brief. Each
+            // retry consumes a normal per-minute slot and shares the deadline.
+            const delay = Math.max(450*2**capacityRetries++,retryAfterMs) + Math.floor(Math.random()*120);
+            notify("Inference","Waiting for capacity","Retry "+capacityRetries+" of 2","warning");
+            await wait(delay,undefined,{signal});
+            attempt--;
+            continue;
+          }
           if (/^decline\.?$/i.test(result.content.trim())) {
             return c.json({ error: "unsupported_prompt", detail: "Try an original game idea with a clear goal." }, 422);
           }
@@ -553,6 +630,11 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
       } catch (err) {
         if (err instanceof Error && ["AbortError", "TimeoutError"].includes(err.name)) {
           return c.json({ error: "timeout", detail: "The build timed out. Try a smaller change." }, 504);
+        }
+        if (err instanceof B3IQError) {
+          const issue=inferenceIssue(err);
+          notify("Inference","Generation stopped",issue.detail,"error");
+          return c.json(issue, err.status===429 ? 429 : err.status===503 ? 503 : 502);
         }
         return c.json({ error: "generation_failed", detail: "The game builder is unavailable. Try again shortly." }, 502);
       } finally {

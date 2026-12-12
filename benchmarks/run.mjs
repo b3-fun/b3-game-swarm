@@ -39,36 +39,52 @@ async function sample(page,player) {
 async function run(item) {
   const page=await browser.newPage({viewport:{width:1440,height:920},deviceScaleFactor:1});
   page.setDefaultTimeout(12000);
-  const started=Date.now(), pending=[];
+  const started=Date.now();
   const result={...item,origin:url.origin,startedAt:new Date().toISOString(),pass:false,
     mode:null,engine:null,fallback:false,playtest:null,pageErrors:[],statuses:[],
     metrics:{posts:0,inferenceCalls:0,compilerWarnings:0,probeRepairs:0}};
   const m=result.metrics;
   let submitted;
   page.on("pageerror",err=>result.pageErrors.push(clean(err.message)));
-  page.on("response",res=>{
-    const path=new URL(res.url()).pathname;
-    if(res.request().method()!=="POST" || !/^\/api\/(?:create|runs)$/.test(path))return;
-    m.posts++;
-    const isCanvas=path==="/api/create";
-    result.engine=isCanvas?"canvas":"studio";
-    pending.push((async()=>{
-      let status=res.status();
-      try {
-        if(isCanvas && res.headers()["content-type"]?.includes("ndjson")){
-          for(const line of (await res.text()).trim().split("\n")){
-            if(!line)continue;
-            const event=JSON.parse(line);
-            if(event.type==="result"){status=event.status;result.errorCode=event.data?.error;continue}
-            if(event.tool==="Composer" && /Switching/.test(event.message))result.fallback=true;
-            if(event.tool==="Compiler" && event.tone==="warning")m.compilerWarnings++;
-            if(event.tool==="Inference" && /^(Generating|Designing|Editing|Revising)/.test(event.message))m.inferenceCalls++;
-            if(event.characters)m.maxDraftChars=Math.max(m.maxDraftChars||0,event.characters);
-          }
-        }
-      } catch { m.streamUnavailable=true; }
-      result.statuses.push(status);
-    })());
+  // Chrome may discard a completed response body after the player cancels
+  // its stream reader. Observe a tee of only /api/create while it is readable.
+  // Never change the original response, issue a second request or record code.
+  await page.addInitScript(()=>{
+    if(window!==top)return;
+    const fetchGame=window.fetch.bind(window);
+    const observations=window.__forgeBench=[];
+    window.fetch=async(...args)=>{
+      const response=await fetchGame(...args);
+      const url=new URL(response.url,location.href);
+      if(url.origin!==location.origin || !["/api/create","/api/runs"].includes(url.pathname)
+        || (args[1]?.method??args[0]?.method)!=="POST")return response;
+      const canvas=url.pathname==="/api/create";
+      const trace={canvas,status:response.status,calls:0,warnings:0,retries:0};
+      observations.push(trace);
+      if(canvas && response.headers.get("content-type")?.includes("ndjson")){
+        trace.stream=true;
+        try{
+          response.clone().text().then(body=>{
+            for(const line of body.trim().split("\n")){
+              if(!line)continue;
+              const event=JSON.parse(line);
+              if(event.type==="result"){
+                trace.status=event.status;
+                trace.error=event.data?.error;
+                trace.complete=true;
+                break;
+              }
+              if(event.tool==="Compiler" && event.tone==="warning")trace.warnings++;
+              if(event.tool==="Composer" && /Switching/.test(event.message))trace.fallback=true;
+              if(event.tool==="Inference" && /^(Generating|Designing|Editing|Revising)/.test(event.message))trace.calls++;
+              if(event.message==="Waiting for capacity")trace.retries++;
+              if(event.characters)trace.maxChars=Math.max(trace.maxChars||0,event.characters);
+            }
+          }).catch(()=>{trace.lost=true});
+        }catch{trace.lost=true}
+      }
+      return response;
+    };
   });
   try {
     const health=page.waitForResponse(r=>new URL(r.url()).pathname==="/healthz").then(r=>r.json()).catch(()=>null);
@@ -159,12 +175,31 @@ async function run(item) {
     }
     result.pass=!result.pageErrors.length;
   }catch(e){
-    result.error=clean(e.message).replace(/Retry build$/,"").trim();
+    const stopped=await page.evaluate(()=>document.querySelector("#messages .error:last-child")?.textContent).catch(()=>null);
+    result.error=clean(stopped || e.message).replace(/Retry build$/,"").trim();
+    if(stopped?.startsWith("Player stopped"))m.playerStopped=true;
   }finally{
     if(submitted)result.latencyMs??=Date.now()-submitted;
     const path=pathFor(item.id)+".png";
     await page.screenshot({path,timeout:8000}).then(()=>result.screenshot=path).catch(()=>{result.pass=false;result.error??="Screenshot failed"});
-    await Promise.race([Promise.allSettled(pending),sleep(1500,null,{ref:false})]);
+    await page.waitForFunction(()=>window.__forgeBench?.every(t=>!t.stream||t.complete||t.lost),null,{timeout:1800}).catch(()=>{});
+    const traces=await page.evaluate(()=>window.__forgeBench).catch(()=>null);
+    for(const t of traces||[]){
+      m.posts++;
+      result.engine=t.canvas?"canvas":"studio";
+      result.statuses.push(t.stream && !t.complete?null:t.status);
+      if(t.error)result.errorCode=t.error;
+      if(t.stream && !t.complete)m.streamUnavailable=true;
+      if(t.fallback)result.fallback=true;
+      if(t.maxChars)m.maxDraftChars=Math.max(m.maxDraftChars||0,t.maxChars);
+      if(t.retries)m.capacityRetries=(m.capacityRetries||0)+t.retries;
+      m.compilerWarnings+=t.warnings;
+      m.inferenceCalls+=t.calls;
+    }
+    if(m.streamUnavailable || (!m.posts && submitted)){
+      m.inferenceCalls=m.compilerWarnings=null;
+      result.fallback=null;
+    }
     await page.close();
     result.durationMs=Date.now()-started;
     result.rateLimited=result.statuses.includes(429)||/too many|rate limit|builders are busy/i.test(result.error||"");

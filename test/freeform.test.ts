@@ -423,9 +423,9 @@ test("race configuration supports local multiplayer and a subsequent edit withou
   const edit = await (await post({prompt:"solo vs CPU",previous:first.code})).json() as FreeformGame;
   assert.equal(edit.players,1);
   assert.equal(edit.code,first.code.replace('"players":2','"players":1'));
-  assert.equal(calls.length,2);
+  assert.equal(calls.length,1);
   assert.equal((await post({prompt:"online multiplayer space ship race"})).status,422);
-  assert.equal(calls.length,2);
+  assert.equal(calls.length,1);
 });
 
 test("custom simultaneous play asks for independent controls and repairs missing touch input", async t => {
@@ -437,4 +437,72 @@ test("custom simultaneous play asks for independent controls and repairs missing
   assert.equal(calls.length,2);
   assert.match(calls[0].messages[0].content,/Two simultaneous/);
   assert.match(calls[1].messages.at(-1)!.content,/independent actors/);
+});
+
+test("capacity retry preserves the same design request and emits a safe progress event", async t => {
+  const course={title:"Ion Relay",sky:"aurora",pace:300,laps:1,colors:["#ff4466","#aa66ff"],gates:"1234532152",players:1};
+  const {app,calls}=setup(t,(_,n)=>n===1 ? Response.json({error:{code:"concurrency_limited",message:"private provider detail"}},{status:429}) : completion(JSON.stringify(course)));
+  const res=await app.request("/api/create",{method:"POST",headers:{"content-type":"application/json",accept:"application/x-ndjson"},body:JSON.stringify({prompt:"space ship race"})});
+  const events=await res.text();
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[1],calls[0]);
+  assert.match(events,/Waiting for capacity/);
+  assert.doesNotMatch(events,/private provider detail/);
+  const last=JSON.parse(events.trim().split("\n").at(-1)!);
+  assert.equal(last.status,200);
+  assert.equal(last.data.probe,"race");
+});
+
+test("persistent capacity pressure stops after two retries, without a generic failure or invalid draft", async t => {
+  const {post,calls}=setup(t,()=>Response.json({error:{code:"no_capacity"}},{status:503}));
+  const res=await post({prompt:"Make a tiny maze"});
+  assert.equal(res.status,503);
+  assert.equal((await res.json() as {error:string}).error,"inference_capacity");
+  assert.equal(calls.length,3);
+});
+
+test("never replays an access error, quota error, long Retry-After or a partially streamed generation", async t=>{
+  const replies=[
+    Response.json({error:{code:"private_code"}},{status:403}),
+    Response.json({error:{code:"insufficient_quota"}},{status:429}),
+    Response.json({error:{code:"no_capacity"}},{status:503,headers:{"retry-after":"60"}}),
+    new Response('data: {"choices":[{"delta":{"content":"let game"}}]}\n\ndata: {"error":{"code":"concurrency_limited"}}\n\n',{headers:{"content-type":"text/event-stream"}})
+  ];
+  const {app,calls}=setup(t,()=>replies.shift()!);
+  for(const reason of ["inference_access","inference_quota","inference_capacity","stream_interrupted"]){
+    const res=await app.request("/api/create",{method:"POST",headers:{"content-type":"application/json",accept:"application/x-ndjson"},body:JSON.stringify({prompt:"Make a tiny maze"})});
+    const events=await res.text();
+    assert.doesNotMatch(events,/private_code/);
+    assert.equal(JSON.parse(events.trim().split("\n").at(-1)!).data.error,reason);
+  }
+  assert.equal(calls.length,4);
+});
+
+test("flags unbound movement axes without mistaking properties or callback arguments for globals", async t=>{
+  const bad=draft.replace("elapsed += dt;","if(input.keys.KeyW) elapsed += moveY;");
+  const good=draft.replace("elapsed += dt;","const dir={moveY:1}; [dir].forEach(({moveY})=>elapsed += moveY*dt);");
+  const {calls,post}=setup(t,(_,n)=>completion(n===1?bad:good));
+  const res=await post({prompt:"jump between stones"});
+  assert.equal(res.status,200);
+  assert.equal(calls.length,2);
+  assert.match(calls[1].messages.at(-1)!.content,/Undeclared movement coordinate moveY/);
+});
+
+test("hexagonal boards keep hex geometry, bounded neighbors and turn-based controls", async t=>{
+  const {calls,post}=setup(t,()=>completion(draft));
+  const res=await post({prompt:"Two-player turn-based strategy game on a hex grid"});
+  assert.equal(res.status,200);
+  assert.equal(calls.length,1);
+  assert.match(calls[0].messages[0].content,/off-board neighbors/);
+  assert.doesNotMatch(calls[0].messages[0].content,/square cells|Two simultaneous/);
+});
+
+test("an existing spaceship race keeps both pilots through a sunset and lap change without another call",async t=>{
+  const {calls,post}=setup(t,()=>completion(JSON.stringify({title:"Neon Drift",sky:"purple",colors:["#33ddee","#ffaa44"],pace:"280",laps:1,players:2,gates:[1,2,3,4,5,4,3,2,1,2]})));
+  const first=await (await post({prompt:"Can we get a two-player spaceship race? My friend and I share a keyboard. Make the sky purple, with boost gates and asteroids."})).json() as FreeformGame;
+  assert.equal(first.players,2);
+  const edit=await (await post({prompt:"Keep it two player but change the race to two laps and give us a sunset.",previous:first.code,players:2})).json() as FreeformGame;
+  assert.equal(calls.length,1);
+  assert.equal(edit.players,2);
+  assert.equal(edit.code,first.code.replace('"laps":1','"laps":2').replace('"sky":"nebula"','"sky":"dusk"'));
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { compileFunction } from "node:vm";
 import test from "node:test";
-import { demoRace, requestedPlayers, spaceRaceBrief, spaceRaceDraft } from "../src/spaceRace.ts";
+import { demoRace, explicitRaceEdit, requestedPlayers, spaceRaceBrief, spaceRaceDraft } from "../src/spaceRace.ts";
 
 const prompt="A two-player space ship race";
 const course={title:"Solar Slalom",colors:["#ff9944","#88eeff"],gates:"1354241523",laps:2,sky:"dusk",pace:270,players:2};
@@ -31,6 +31,9 @@ test("a targeted race edit carries forward the original track, scene and other s
   assert.equal(solo.players,1);
   assert.ok(solo.controls.includes("Solo"));
   assert.equal(spaceRaceBrief("Add lasers and aliens",solo.code),null);
+  const combined=explicitRaceEdit("Make it faster with two laps, a sunset sky and a pink ship for P2.",first.code)!;
+  assert.match(combined.code,/"colors":\["#ff9944","#ff87c6"\]/);
+  assert.match(combined.code,/"sky":"dusk"/);
 });
 
 test("separate steering, crossing fingers, finish, held-key protection and rematch",()=>{

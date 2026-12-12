@@ -10,13 +10,15 @@ export class B3IQError extends Error {
   readonly status: number;
   readonly code: string;
   readonly detail: string;
+  readonly retryAfterMs?: number;
 
-  constructor(status: number, code: string, detail: string) {
+  constructor(status: number, code: string, detail: string, retryAfterMs?: number) {
     super(`${code} (HTTP ${status}): ${detail}`);
     this.name = "B3IQError";
     this.status = status;
     this.code = code;
     this.detail = detail;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -180,7 +182,9 @@ export class HttpB3IQClient implements B3IQClient {
     } catch {
       if (text.trim()) detail = text.trim().slice(0, 300);
     }
-    return new B3IQError(res.status, code, detail);
+    const retry = res.headers.get("retry-after");
+    const delay = retry == null ? undefined : /^\d+$/.test(retry) ? Number(retry)*1000 : Date.parse(retry)-Date.now();
+    return new B3IQError(res.status, code, detail, delay != null && Number.isFinite(delay) ? Math.max(0,delay) : undefined);
   }
 
   async createSandbox(
@@ -377,7 +381,11 @@ export class HttpB3IQClient implements B3IQClient {
             if (json === "[DONE]") { done = true; break; }
             if (!json) continue;
             const part = JSON.parse(json);
-            if (part.error) throw new Error("Inference stream interrupted");
+            if (part.error) {
+              // Never automatically replay work once the model has streamed text.
+              const code = !content && typeof part.error.code === "string" ? part.error.code : "stream_interrupted";
+              throw new B3IQError(502, code, "Inference stream interrupted");
+            }
             const delta = part.choices?.[0]?.delta?.content;
             if (typeof delta === "string" && delta) {
               content += delta;

@@ -130,6 +130,18 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
               if (probe==="race" && !response) throw new Error("The race did not react to steering. Update both pilots from independent input.");
             }
           }
+          // A quick click is released before the next frame on many devices.
+          // Exercise that path separately from held pointers and directional
+          // keys, including combinations used immediately after startup.
+          if (ctx.reset) ctx.reset(); else {ctx.resetTransform();ctx.clearRect(0,0,960,540)}
+          const fresh=start();
+          for(let i=0;i<44;i++){
+            frameNumber=i+1;
+            const tap=i===10, held=i>10 && i<33;
+            fresh(1/60,{time:(i+1)/60,x:355,y:281,tap,down:false,
+              keys:held?{KeyD:true,ArrowRight:true,Space:i<14}:{},
+              pointers:tap?[{id:1,startX:355,startY:281,x:355,y:281,tap:true}]:[]});
+          }
           reply({checked:true,motion,response});
           return;
         }
