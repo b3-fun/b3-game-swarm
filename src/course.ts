@@ -22,14 +22,13 @@ function settings(code:string): Design | undefined {
 export function courseBrief(prompt:string, previous:string) {
   const old = settings(previous);
   if (previous && !old) return null;
-  if (old && !/(?:easier|beginner|harder|faster|slower|colors?|colour|tail|legs|palette|night|stars?|sky|day|mountains?|snow|forest|robot|desert|meadow|moon|rabbit|cat|fox|dog|sunset|twilight|berries|coins?|gems?|carrots?|logs?|rocks?|cactus|cones?)/i.test(prompt)) return null;
+  if (old && !/(?:day|noon|morning|sunny|evening|sunrise|dusk|dawn|easier|beginner|harder|faster|slower|colors?|colour|tail|legs|palette|night|stars?|sky|day|mountains?|snow|forest|robot|desert|meadow|moon|rabbit|cat|fox|dog|sunset|twilight|berries|coins?|gems?|carrots?|logs?|rocks?|cactus|cones?)/i.test(prompt)) return null;
   if (!old && (!/\b(fox|cat|kitten|rabbit|bunny|dog|puppy|robot)\b/i.test(prompt)
     || !/\b(collect|pick up|grab|gather|catch)/i.test(prompt))) return null;
   if (/\b(3d|multiplayer|double[- ]jump|fly|swim|run backwards|power.?ups?|platforms?|racing|enemies|no obstacles|reverse|gravity|boss|puzzle|shooter|shoot|dash)\b/i.test(prompt)) return null;
   return `Design a one-button side-scrolling runner where one hero jumps hazards to collect items. Output just JSON.
-Use these keys and values, with a new original title:
-{"title":"Moon Trail","hero":"robot","color":"#4bd3ec","scene":"moon","sky":"night","obstacle":"rock","pickup":"star","speed":240,"pattern":"123213"}
-Choose hero fox/cat/rabbit/dog/robot, scene snow/forest/meadow/desert/moon, sky day/sunset/night, obstacle log/rock/cactus/cone, pickup berry/coin/star/carrot/gem. Color is the character fur or body in hex. Design a sequence of 6-12 digits, 1 for single pickups, 2 for pairs and 3 for arcs. Speed 200-320 pixels/second. A starry sky, layered mountains, running legs and white-tipped fox tail are supported. Preserve all user details. If the request needs a different subject, environment or mechanic, output CUSTOM. Use only original designs.
+Include all keys: title, hero, color, scene, sky, obstacle, pickup, speed, pattern. Use an original title describing this specific character and environment. Return one valid JSON object, no markdown.
+Choose hero fox/cat/rabbit/dog/robot, scene snow/forest/meadow/desert/moon, sky day/sunset/night, obstacle log/rock/cactus/cone, pickup berry/coin/star/carrot/gem. Use color for the fur or body as a six-digit hex string with a # prefix. For pattern, design a string sequence of 6-12 digits, 1 for single pickups, 2 for pairs and 3 for arcs. Speed 200-320 pixels/second. A starry sky, layered mountains, running legs and white-tipped fox tail are supported. Preserve all user details. If the request needs a different subject, environment or mechanic, output CUSTOM. Use only original designs.
 ${old ? "Revise this design, preserving unchanged fields: "+JSON.stringify(old) : ""}`;
 }
 
@@ -55,12 +54,15 @@ export function courseDraft(prompt:string, content:string, previous:string) {
     if (hit) spec[key]=hit;
     else if (old) spec[key]=old[key];
   }
-  if (/\b(twilight|midnight|night|starry)\b/i.test(prompt)) spec.sky="night";
   if (/\borange (?:little )?(fox|cat|dog|rabbit|robot)\b/i.test(prompt)) spec.color="#ff872d";
   if (old) {
-    if (!/\b(?:sky|stars?|day|sunset|night|noon|morning|midnight|twilight|dusk|dawn)\b/i.test(prompt)) spec.sky=old.sky;
+    if (!/\b(?:sky|weather|lighting)\b/i.test(prompt)) spec.sky=old.sky;
     if (spec.hero===old.hero && !/\b(?:colou?r|palette|red|orange|pink|green|blue|purple|yellow|violet|grey|gray|black)\b/i.test(prompt)) spec.color=old.color;
   }
+  // The most recent explicit time overrides both the previous palette and
+  // the model's suggestion, including edits phrased as "night to daytime".
+  const when = names.match(/\b(?:twilight|midnight|night(?:time)?|starry|day(?:time|light)?|morning|sunny|noon|sunset|sunrise|dusk|dawn|evening)\b/g)?.at(-1);
+  if (when) spec.sky = /night|twilight|starry/.test(when) ? "night" : /day|sunny|morning|noon/.test(when) ? "day" : "sunset";
   const speed = Number(data.speed);
   spec.speed = /easier|beginners?|slower/i.test(prompt) ? 200 :
     /harder|faster/i.test(prompt) ? Math.min(320,(old?.speed??235)+50) :
