@@ -94,6 +94,25 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
             }
             return false;
           }
+          // Estimate spatial spread below the HUD, not the number of colours.
+          // A collapsed board can draw a rich single tile over and over.
+          // Measure one frame at a time so motion alone cannot fill a board.
+          function spread(pixels) {
+            const cells=new Uint16Array(24);
+            let left=960,right=0,top=540,bottom=0;
+            function contrast(a,b) {
+              return Math.abs((a&255)-(b&255)) + Math.abs(((a>>>8)&255)-((b>>>8)&255))
+                + Math.abs(((a>>>16)&255)-((b>>>16)&255)) + Math.abs((a>>>24)-(b>>>24));
+            }
+            for(let y=92;y<516;y+=4) for(let x=12;x<944;x+=4) {
+              const k=y*960+x;
+              if(contrast(pixels[k],pixels[k+4])<64 && contrast(pixels[k],pixels[k+3840])<64)continue;
+              cells[Math.floor((y-92)/106)*6+Math.floor(x/160)]++;
+              left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+            }
+            // Ignore isolated specks, but keep small pieces in distant cells.
+            return cells.filter(n=>n>=3).length>=2 && Math.max(right-left,bottom-top)>=100;
+          }
           function simulate(step,i,play) {
             frameNumber=i+1;
             const tap=play&&(i===8||i===72),down=play&&((i>=8&&i<18)||(i>=72&&i<80));
@@ -111,12 +130,13 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
           if (ctx.reset) ctx.reset(); else { ctx.resetTransform(); ctx.clearRect(0,0,960,540); }
           frameNumber=0;
           const game=start();
-          let first,motion=false,response=false,blank=0;
+          let first,motion=false,response=false,blank=0,visibleBoard=false;
           for(let i=0;i<100;i++){
             simulate(game,i,true);
             if (![0,7,15,44,74,99].includes(i))continue;
             const pixels=capture();
             if (i===0)first=pixels;
+            if(probe==="board" && !visibleBoard && i>=7)visibleBoard=spread(pixels);
             blank=changed(pixels)?0:blank+1;
             if (blank>=2)throw new Error(i===7?"Blank start. Draw a playable scene before input.":"The scene disappears. Paint the whole scene every frame, including the end screen.");
             if (i===7) {
@@ -129,6 +149,9 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
               response=changed(pixels,reference);
               if (probe==="race" && !response) throw new Error("The race did not react to steering. Update both pilots from independent input.");
             }
+          }
+          if(probe==="board" && !visibleBoard) {
+            throw new Error("Sparse playfield. The board is blank or collapsed into one spot. Initialize distinct positions within 960x540 and draw every piece after the background.");
           }
           // A quick click is released before the next frame on many devices.
           // Exercise that path separately from held pointers and directional

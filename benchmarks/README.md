@@ -13,3 +13,5 @@ These first four cases also work in demo mode. For the full suite, point `--url`
 Each case appends a row to `results.jsonl` and saves a numbered PNG. `latencyMs` measures submit to a visible result. The row includes engine, demo or live mode, composer fallback, request statuses, browser playtest summary, screen variation, page errors and available build counters. `pass` checks that a new version rendered and survived a short input sequence. Review screenshots for fidelity. `changedPct` includes automatic animation. It cannot establish that controls work or rules are fair.
 
 Only predecessor cases save a `.state.json` file containing the benchmark origin, mode, fixed public prompt, game source and display fields needed for the next revision. No cookies, credentials, browser profile or unrelated games are persisted. Keep the output directory private and outside the repository.
+
+Run `node --test benchmarks/playfield.test.mjs` to check the player locally in Chrome with no network or inference. The board check looks for visible detail in separate regions below the HUD. It cannot verify the number or identity of pieces.

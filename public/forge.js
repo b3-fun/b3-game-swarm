@@ -246,7 +246,10 @@ async function generate(prompt, previous) {
     progress("Playtesting…");
     activity.log("Player","Testing 100 frames",{detail:"Simulating taps, drags and keyboard input in an isolated browser worker."});
     try {
-      const report = await playtest(result.code, result.probe);
+      // Single-object games can be intentionally sparse. Require spread only
+      // for prompts that describe a board or multiple visible play targets.
+      const layout = /\b(?:grid|tiles?|boards?|hex(?:es|agons?)?|maze|platforms|lily pads?|cells|dominoes|pieces|constellation|targets|islands|mailboxes)\b/i.test(prompt);
+      const report = await playtest(result.code, result.probe || (layout ? "board" : true));
       const measured = [report?.motion && "Motion before input",report?.response && "Scene reacted to input"].filter(Boolean);
       activity.log("Player","Passed the browser playtest",{
         tone:"success",detail:measured.join(" · ") || "Rendered the scene and checked 100 frames for errors.",
@@ -260,7 +263,7 @@ async function generate(prompt, previous) {
       const issue = reason.split(" · Line ")[0];
       const location = reason.match(/Line \d+:\d+ · Frame \d+/)?.[0];
       const summary = /HUD clipped/.test(reason) ? "Score text outside the screen" :
-        /Blank|disappears/.test(reason) ? "Missing scene" : /still/.test(reason) ? "Missing motion" : "Game error";
+        /Sparse playfield/.test(reason) ? "Board missing or overlapping" : /Blank|disappears/.test(reason) ? "Missing scene" : /still/.test(reason) ? "Missing motion" : "Game error";
       activity.log("Player","Playtest stopped",{tone:"warning",detail:[summary,location].filter(Boolean).join(" · ")});
       if (i === 2) break;
       if (failure && previousIssue === issue) {

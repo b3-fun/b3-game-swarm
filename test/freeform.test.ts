@@ -506,3 +506,52 @@ test("an existing spaceship race keeps both pilots through a sunset and lap chan
   assert.equal(edit.players,2);
   assert.equal(edit.code,first.code.replace('"laps":1','"laps":2').replace('"sky":"nebula"','"sky":"dusk"'));
 });
+
+test("invisible collections, clearing during drawing and invalid held keys receive focused repairs",async t=>{
+  let broken="";
+  const {calls,post}=setup(t,(_,n)=>completion(n%2?broken:draft));
+  for(const [mistake,signal] of [
+    ["const tiles = new Array(8).map((_,i)=>({x:i*80}));",/empty slots/],
+    ["const tiles = Array(12).fill({x:0,y:0});",/same object/],
+    ["for(let i=0;i<9;i++){ctx.clearRect(0,0,W,H); ctx.fillRect(i*80,100,60,60)}",/erases earlier/],
+    ['if(input.keys["d"])dx=1;',/held key codes/]
+  ] as const){
+    broken=draft.replace("elapsed += dt;",mistake);
+    const response=await post({prompt:"a board game"});
+    assert.equal(response.status,200);
+    assert.match(calls.at(-1)!.messages.at(-1)!.content,signal);
+  }
+  assert.equal(calls.length,8);
+});
+
+test("ordinary array construction, held code fallbacks and small clears remain valid",async t=>{
+  const valid=draft.replace("elapsed += dt;",`
+    const grid=Array.from({length:4},(_,i)=>({x:i*50}));
+    const fill=Array(4).fill(0).map((_,i)=>i+1);
+    for(const p of grid){ctx.clearRect(p.x,10,50,50)}
+    if(input.keys.KeyD || input.keys.d) dx=1;`);
+  const {post,calls}=setup(t,()=>completion(valid));
+  assert.equal((await post({prompt:"a board game"})).status,200);
+  assert.equal(calls.length,1);
+});
+
+test("sparse player feedback prioritizes actual actors, explicit counts and visible destinations",async t=>{
+  const {post,calls}=setup(t,()=>completion(draft));
+  for(const prompt of ["Make four lanterns blink in sequence","Hop from a floating platform to the far bank","Take turns on a hex grid with six rounds"]){
+    await post({prompt,previous:snake,failure:"Sparse playfield. The center looks empty."});
+  }
+  const systems=calls.map(c=>c.messages[0].content);
+  assert.match(systems[0],/exactly 4 distinct objects/);
+  assert.match(systems[0],/Extra decoration alone/);
+  assert.match(systems[1],/both endpoints/);
+  assert.match(systems[2],/neutral cells/);
+  assert.match(systems[2],/fresh press/);
+  assert.doesNotMatch(systems[2],/exactly 6 distinct/);
+});
+
+test("literal counts apply only to the named fixed collection",async t=>{
+  const {post,calls}=setup(t,(_,n)=>completion(draft.replace("let snake",`const lanterns=Array.from({length:${n===1?3:4}},(_,i)=>({x:i*80}));let snake`)));
+  assert.equal((await post({prompt:"Show four lanterns in sequence"})).status,200);
+  assert.equal(calls.length,2);
+  assert.match(calls[1].messages.at(-1)!.content,/exactly 4 distinct pieces/);
+});

@@ -33,6 +33,7 @@ const CHECKS = {
   drawing:"The draft lacked drawing or input handling", environment:"The draft used unsupported browser features",
   length:"The code was incomplete", signature:"The game loop did not match the player",
   restart:"The restart button was unreachable", controls:"The controls conflicted",
+  geometry:"Game pieces were missing or overlapping", binding:"The controls used unsupported input names",
   layers:"Scenery covered the player", persistence:"The score or world reset on every frame",
 } as const;
 type Notify = (tool:string, message:string, detail?:string, tone?:string, characters?:number, lines?:number) => void;
@@ -55,13 +56,16 @@ Separate simulation from rendering. Before returning code, mentally trace these 
 2. Controls. Holding a key for a second must accumulate movement using dt. For mixed movement, keyboard takes priority. Only move to the pointer if it changed since last frame or is held. Remember its last position. Never overwrite keyboard motion with an idle pointer. Use the actual controls described in the header.
 3. Simulation. Advance state and resolve collisions before painting. Match hit areas to the visible objects. Keep moving objects reachable, give the player time to react, and remove resolved objects exactly once.
 4. Paint. Redraw the whole canvas every frame, including after a loss. First paint an opaque backdrop and all scenery, then interactive objects and player, then readable HUD and any end overlay. Never cover targets with scenery or draw during updates. Keep transforms and opacity local with ctx.save() and ctx.restore().
-Choose a coherent art direction fitting the prompt, with distinctive silhouettes, restrained colors, layered details and a focal point. Make active pieces stand out against quieter scenery. Draw directly with ctx inside 960x540. Keep text legible on mobile. Use double quotes for text containing apostrophes, for example ctx.fillText("Time's up!",480,270).
+Compose a finished scene across the full 960x540. Reserve y=12..64 for a short status and score, y=80..500 for play. Show the objective and its surroundings at a useful scale. Give important actors a readable silhouette, dark rim, secondary shape and bright highlight. Use one themed backdrop with depth and a ground or board with texture. Use a small reusable drawing helper for repeated art. Avoid bare dots, blank slabs and tiny labels. Keep key shapes bright against subdued scenery, text >=20px and tap targets >=52px across. Do not use emoji as art.
+Before answering, trace the first frame from left to right. Count every required piece including neutral or unlit ones, verify distinct on-screen centers and paint each one. Use Array.from({length:n},(_,i)=>({...})) for distinct objects. Avoid Array(n).map(...) and fill({...}). Clear once OUTSIDE loops. Each object starts a new path. Save BEFORE translating and restore AFTER each object. Always paint the whole world, even on idle frames. Use double quotes for text containing apostrophes, for example ctx.fillText("Time's up!",480,270).
 Use bounded plain strict JavaScript, under 1600 tokens, with no omitted logic. No animation loop, imports, DOM, ctx.canvas, network, images, external assets, dynamic code or platform APIs.
 Use original characters and visuals. References can guide general style or mechanics. Do not reproduce a copyrighted game, protected assets, a recognizable copyrighted character, exact film scenes, or public figures. Decline disallowed or unrelated requests with the single word DECLINE.`;
 
 const REPAIR = {
   restart: "The end screen returns before reading restart input. Read a new press in the finished state, reset the whole game there, and never reset on ordinary play taps.",
   controls: "An idle pointer overwrites keyboard movement each frame. Accumulate movement while keys are held. Only follow a changed or held pointer otherwise.",
+  geometry: "Give every game piece an independent position, seed the full set before frame one, and draw it in a single pass after clearing the background once.",
+  binding: "Use input.tap for the press, input.down while dragging, input.x and input.y for coordinates. Read held keys using KeyboardEvent.code names, for example input.keys.KeyA, input.keys.ArrowLeft and input.keys.Space.",
   layers: "The scene covers earlier drawing. Paint every background layer before interactive objects, and draw the HUD last.",
   persistence: "State resets every frame. Declare all persistent state, timers, initial objects and scores BEFORE return function(dt,input), then update them inside it.",
   format: "Start with // Title: ... and // Controls: ... on separate lines, then the complete JavaScript body.",
@@ -331,6 +335,86 @@ function missingAxis(program: import("acorn").Program) {
   }
 }
 
+// Only compare the literal size of a directly named, fixed collection.
+function fixedCountMismatch(code:string, noun:string, count:number) {
+  if(!/^[a-z]{3,32}$/.test(noun))return false;
+  const program=parse(code,{ecmaVersion:"latest",allowReturnOutsideFunction:true});
+  for(const statement of program.body){
+    if(statement.type!=="VariableDeclaration" || statement.kind!=="const")continue;
+    for(const {id,init} of statement.declarations){
+      if(id.type!=="Identifier" || id.name.toLowerCase()!==noun || !init)continue;
+      let length;
+      if(init.type==="ArrayExpression" && init.elements.every(e=>e && e.type!=="SpreadElement"))length=init.elements.length;
+      if(init.type==="CallExpression" && collection(init.callee)==="Array.from"){
+        const options=init.arguments[0];
+        if(options?.type==="ObjectExpression" && options.properties.length===1){
+          const prop=options.properties[0];
+          if(prop.type==="Property" && collection(prop.key)==="length" && prop.value.type==="Literal")length=prop.value.value;
+        }
+      }
+      if(typeof length!=="number" || !length || length===count)continue;
+      const resize=new RegExp("\\b"+noun+"\\s*(?:\\.\\s*(?:push|pop|splice|shift|unshift|length\\s*=)|\\[[^\\]]+\\]\\s*=)","i");
+      if(!resize.test(code))return true;
+    }
+  }
+  return false;
+}
+
+// Structural failures that a non-blank frame can hide. These checks use
+// syntax only and apply to new drafts, never to an earlier game's source.
+function sceneIssue(program:import("acorn").Program,diagnostic:Diagnostic): Issue | null {
+  const nodes=setupNodes(program);
+  let badKey=false, goodKey=false;
+  const clears:SetupNode[]=[];
+  let clipped=false;
+  for(const n of nodes){
+    if(n.type==="MemberExpression" && collection(n.object)==="input.keys"){
+      const key=!n.computed && n.property.type==="Identifier" ? n.property.name :
+        n.computed && n.property.type==="Literal" ? n.property.value : undefined;
+      if(typeof key==="string" && /^(?:[a-z0-9]| |Spacebar|Left|Right|Up|Down)$/i.test(key))badKey=true;
+      else goodKey=true;
+    }
+    if(n.type!=="CallExpression" || n.callee.type!=="MemberExpression" ||
+       n.callee.computed || n.callee.property.type!=="Identifier")continue;
+    const method=n.callee.property.name, source=n.callee.object;
+    if (collection(source)==="ctx") {
+      if (method==="clip") clipped=true;
+      if (method==="clearRect" && n.arguments.length===4 &&
+          n.arguments.every((arg,i)=>arg.type==="Literal" ? arg.value===[0,0,960,540][i] :
+            i>=2 && collection(arg)===(i===2?"W":"H")))clears.push(n);
+    }
+    if((method==="map"||method==="forEach") && (source.type==="CallExpression"||source.type==="NewExpression") &&
+      collection(source.callee)==="Array" && source.arguments.length===1 &&
+      (source.arguments[0].type==="Identifier" ||
+        (source.arguments[0].type==="Literal" && typeof source.arguments[0].value==="number"))){
+      diagnostic.hint="Array(n) contains empty slots. map and forEach skip every slot. Use Array.from({length:n},(_,i)=>...) instead.";
+      return "geometry";
+    }
+    const arg=n.arguments[0];
+    if(method==="fill" && arg?.type==="ObjectExpression" && arg.properties.some(p=>
+      p.type==="Property" && /^(?:x|y|row|col|position|owner|selected)$/.test(collection(p.key)))){
+      diagnostic.hint="Array.fill uses the same object for every entry. Use a fresh object per index via Array.from.";
+      return "geometry";
+    }
+  }
+  if(!clipped && clears.length){
+    for(const loop of nodes){
+      if(loop.type!=="ForStatement" && loop.type!=="ForOfStatement" && loop.type!=="ForInStatement")continue;
+      const {body}=loop;
+      if(body.type!=="BlockStatement")continue;
+      if(body.body.some(s=>s.type==="ExpressionStatement" && clears.includes(s.expression))){
+        diagnostic.hint="A full-surface clear inside a loop erases earlier pieces. Call clearRect(0,0,W,H) once before iteration.";
+        return "geometry";
+      }
+    }
+  }
+  if(badKey && !goodKey){
+    diagnostic.hint="Single characters, bare direction names and spaces are not held key codes.";
+    return "binding";
+  }
+  return null;
+}
+
 // Compile only. Never run model code in the service. These are contract checks,
 // not a security boundary. The player still needs its own isolated runtime.
 function inspectBody(source: string, checkGameplay = false, diagnostic: Diagnostic = {}): Issue | null {
@@ -380,6 +464,8 @@ function inspectBody(source: string, checkGameplay = false, diagnostic: Diagnost
   } catch {
     return "syntax";
   }
+  const scene=checkGameplay && sceneIssue(program,diagnostic);
+  if(scene)return scene;
   const missing=checkGameplay && missingAxis(program);
   if (missing) {
     diagnostic.hint = `Undeclared movement coordinate ${missing.name} on line ${missing.loc?.start.line}. Declare and initialize each axis in scope before use.`;
@@ -483,9 +569,30 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
         const runner = needsScroll(prompt);
         const course = !race && players!==2 && !route && !recipe && !failure && (runner || previous) ? courseBrief(prompt,previous) : null;
         const simultaneous = players===2 && !/\b(?:turn[- ]based|alternate|take turns|chess|checkers|tic[ -]?tac[ -]?toe|board game|pass and play)\b/i.test(prompt);
+        if (/^Sparse playfield\b/i.test(failure)) {
+          advice.push("The player saw almost no distinct shapes in the playable area. Fix world creation and rendering before styling. Trace collection lengths and coordinates. Seed all actors, goals and terrain before returning. Use one flat array of distinct objects, iterated every frame. Use ctx.save and ctx.restore around EACH sprite, no accumulating transforms. Paint only the background before this pass. Never return from inside the draw loop. Ensure real gameplay objects span the screen. Extra decoration alone does not solve this.");
+        }
+        const exactCount=prompt.match(/\b(?:make|show|draw|with|tap|light up|choose|control|has|give me|there are|match)\s+([3-9]|1[0-2]|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?!tries|attempts|seconds|lives|points|misses|rounds|strokes|moves|players|minutes|laps|levels|chances)([a-z]+)/i);
+        const countWord=exactCount?.[1]?.toLowerCase();
+        const number=Number(countWord)||["","","","three","four","five","six","seven","eight","nine","ten","eleven","twelve"].indexOf(countWord||"");
+        if(number>=3){
+          advice.push(`Honor the requested count of ${number}. For ${number} simultaneous targets use exactly ${number} distinct objects and loop i=0; i<${number}; i++. Position their centers in ${number<=5?number:Math.ceil(number/2)} columns within x=60..900, y=105..465. Use these same coordinates for interaction. Never leave out the last piece.`);
+        }
+        if (/\b(?:jump|leap|hop)\b.*\b(?:from|between|across|onto|over)\b/i.test(prompt) && !runner) {
+          advice.push("Show the entire crossing: both endpoints and a chain of broad separate landing surfaces. Seed platforms as visible objects in the play area, not hidden under terrain. Render their tops, rims and shadows. Jump toward a nearby reachable target and test landing against its current center. A gentle first jump should succeed.");
+        }
+        if (/\b(?:drag|slingshot|golf|aim)\b/i.test(prompt)) {
+          advice.push("Lay out the start, goal and obstacles far enough apart to see the route. Draw the aim or drag guide during interaction. Save the selected object on input.tap, follow input.down and commit the release once using priorDown && !input.down. Never require tap and release on the same frame.");
+        }
+        if (/\b(?:land(?:ing)?|fly|float|balloon|glide)\b/i.test(prompt)){
+          advice.push("Give the player and destination distinct silhouettes and visible scale. Show depth with a horizon, layered landscape and motion cues. Highlight the safe target and give an immediate visual response to steering or lift.");
+        }
         if (players===2) {
           advice.push("Local multiplayer on one device only. Clearly distinguish and label P1 and P2. In the Controls line say Local 2P, explain both sets of controls and show the result for each player.");
           if (simultaneous) advice.push("Two simultaneous human players, no AI. Implement independent keyboard input (P1 KeyA/KeyD or KeyW/KeyS, P2 arrow keys) AND touch for both. Read input.pointers.find(p=>p.startX<480) and input.pointers.find(p=>p.startX>=480) independently, or split by startY for vertical courts. Guard missing pointers. Draw a touch hint on each side. Never assign both actors the same tap.");
+        }
+        if (/\b(?:turn[- ]based|take turns|pass and play)\b/i.test(prompt)) {
+          advice.push("Select cells directly with input.tap and the same centers used for drawing. Highlight legal moves and the current player. If keyboard is supported, keep previous keys and commit once on a fresh press. Never auto-play a move or score an unowned cell.");
         }
         if (/\b(?:platformer|platforms?|jumping|jump between)\b/i.test(prompt)) {
           advice.push("Start grounded on a visible platform. With gravity ~1300 and jump speed 540, use rises under 90 and gaps under 130 at 240 px/s. Resolve landings only while descending across the surface. Support a fresh jump press and coyote time. Keep the player in view and let a fall respawn.");
@@ -508,11 +615,11 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
         }
         if (/\b(?:puzzle|grid|tiles?|tetris|board|maze)\b/i.test(prompt)) {
           if (/\bhex(?:es|agon(?:al)?s?)?\b/i.test(prompt)) {
-            advice.push("For hexagonal grids, build one flat list of valid cells with axial integer q,r. Neighbors differ by [1,0], [0,1], [1,-1] or their negatives. Ignore off-board neighbors before reading properties. Share cell centers between drawing and tap selection. Begin with both players able to move, show legal tiles, pass blocked turns and finish if neither player can move.");
+            advice.push("For hexagonal grids, build one flat list of valid cells with axial integer q,r. For a small board use radius 2: loop q,r from -2 through 2, skip Math.abs(q+r)>2. Store pixel centers x=480+74*(q+r/2), y=282+64*r. In this example draw ALL 19 cells including neutral cells at radius 39, each with an outline and its own beginPath. Respect explicit dimensions instead when specified. For competitive territory games seed players on opposite sides. Neighbors differ by [1,0], [0,1], [1,-1] or their negatives. Ignore off-board neighbors before reading properties. Share cell centers between drawing and tap selection. Begin with both players able to move, show legal tiles, pass blocked turns and finish if neither player can move.");
           } else advice.push("For a grid, use square cells with margin inside a centered board. Use the same origin and size for hit-testing. Keep labels outside the grid. Highlight valid moves and the connected path. Draw thick shapes with rounded corners. For a rotation puzzle, store connections as N=1 E=2 S=4 W=8. Rotate clockwise via ((mask<<1)&15)|(mask>>3). Start with a continuous winding route. Use both sides of each edge to check connections and draw lines from the center to each open side.");
         }
-        if (/\b(?:orders?|restaurant|ingredients?|recipes?|sequence|match(?:ing)?|customers?)\b/i.test(prompt)) {
-          advice.push("Use explicit, visible choices. For sequence or order matching, show the required sequence as labeled icons, mark completed steps and display the next action. Share one list of tile positions between drawing and hit-testing. Allow a mistake to be corrected. Initialize the first round before returning the loop. Keep feedback onscreen using dt.");
+        if (/\b(?:orders?|restaurant|ingredients?|recipes?|sequence|match(?:ing)?|customers?|guesses|combination|lock)\b/i.test(prompt)) {
+          advice.push("Keep every choice visible, including inactive shapes. For memory sequences briefly highlight one at a time, then switch from WATCH to YOUR TURN, showing completed steps without revealing the answer. For order matching keep the required order visible. For deduction games show all choices and previous guesses with feedback. Share one list of tile positions between drawing and hit-testing. Allow a mistake to be corrected. Initialize the first round before returning the loop. Keep feedback onscreen using dt.");
         }
         const messages: ChatMessage[] = [
           { role: "system", content: [INSTRUCTIONS,...advice].join("\n") },
@@ -593,6 +700,10 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
           notify("Compiler","Checking the code and controls");
           const diagnostic: Diagnostic = {};
           let draft = parseDraft(result.content, diagnostic, previous);
+          if (typeof draft !== "string" && number>=3 && exactCount && fixedCountMismatch(draft.code,exactCount[2].toLowerCase(),number)) {
+            diagnostic.hint = `The named collection has a different length from the requested count. Initialize and display exactly ${number} distinct pieces.`;
+            draft="geometry";
+          }
           if (typeof draft !== "string" && previous && streaming && draft.code === previous) {
             diagnostic.hint = "The revised code did not change. Apply the requested edit to the original working version.";
             draft = "format";
