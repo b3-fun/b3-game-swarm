@@ -14,6 +14,7 @@ export interface FreeformGame {
   controls: string;
   steps: Array<{ role: string; summary: string }>;
   mode: "live" | "demo";
+  probe?: "runner";
 }
 
 type Draft = Pick<FreeformGame, "code" | "title" | "controls">;
@@ -125,19 +126,112 @@ function parseDraft(raw: string, diagnostic: Diagnostic): Draft | Issue {
   return issue ?? { title: title.trim(), controls: controls.trim(), code: source };
 }
 
-// Some drafts put the only call to their setup helper after the factory
-// returns. Move just that known zero-argument call, never arbitrary code.
+type SetupNode = import("acorn").AnyNode;
+const initializer = /^(?:init|setup)(?:Game|Level|World|Round)?$/i;
+const starter = /^(?:init|setup|reset|start)(?:Game|Level|World|Round)?$/i;
+
+function setupNodes(root: SetupNode): SetupNode[] {
+  const nodes = [root];
+  for (const node of nodes) {
+    for (const field of Object.values(node)) {
+      for (const child of Array.isArray(field) ? field : [field]) {
+        if (typeof child?.type === "string") nodes.push(child);
+      }
+    }
+  }
+  return nodes;
+}
+
+// Restrict matching to plain top-level arrays or a property of a literal world.
+function collection(node: SetupNode): string {
+  if (node.type === "Identifier") return node.name;
+  if (node.type === "MemberExpression" && !node.computed &&
+      node.object.type === "Identifier" && node.property.type === "Identifier") {
+    return node.object.name + "." + node.property.name;
+  }
+  return "";
+}
+
+function populated(node: SetupNode): string {
+  if (node.type === "CallExpression" && node.arguments.length && node.callee.type === "MemberExpression" &&
+      !node.callee.computed && node.callee.property.type === "Identifier" &&
+      ["push","unshift"].includes(node.callee.property.name)) return collection(node.callee.object);
+  if (node.type === "AssignmentExpression" && node.operator === "=") {
+    const {left,right} = node;
+    if (left.type === "MemberExpression" && left.computed) return collection(left.object);
+    if ((right.type === "ArrayExpression" && right.elements.length) ||
+        (right.type === "CallExpression" && collection(right.callee) === "Array.from")) return collection(left);
+  }
+  return "";
+}
+
+// A bare helper name is not evidence of a missing call. Require an unused
+// initializer to be the sole producer of an empty collection read by the game.
+function omittedSetup(program: import("acorn").Program): string | undefined {
+  const empty = new Map<string,SetupNode>();
+  const helpers: Array<{ id: import("acorn").Identifier; fn: import("acorn").Function }> = [];
+  for (const statement of program.body) {
+    if (statement.type === "FunctionDeclaration" && initializer.test(statement.id.name)) {
+      helpers.push({id:statement.id, fn:statement});
+    }
+    if (statement.type !== "VariableDeclaration") continue;
+    for (const {id,init} of statement.declarations) {
+      if (id.type !== "Identifier" || !init) continue;
+      if ((init.type === "ArrowFunctionExpression" || init.type === "FunctionExpression") && initializer.test(id.name)) {
+        helpers.push({id,fn:init});
+      }
+      if (init.type === "ArrayExpression" && !init.elements.length) empty.set(id.name,id);
+      if (init.type === "ObjectExpression") for (const prop of init.properties) {
+        if (prop.type === "Property" && !prop.computed && prop.key.type === "Identifier" &&
+            prop.value.type === "ArrayExpression" && !prop.value.elements.length) {
+          empty.set(id.name + "." + prop.key.name,id);
+        }
+      }
+    }
+  }
+  if (!helpers.length || !empty.size) return;
+  const nodes = setupNodes(program);
+  if (nodes.some(n => n.type === "CallExpression" && n.callee.type === "Identifier" && starter.test(n.callee.name))) return;
+  for (const {id,fn} of helpers) {
+    // Includes callback references, aliases, gated starts and reassignments.
+    if (nodes.some(n => n !== id && n.type === "Identifier" && n.name === id.name)) continue;
+    const inside = (n: SetupNode) => n.start >= fn.body.start && n.end <= fn.body.end;
+    const nested = nodes.filter(n => inside(n) && /Function/.test(n.type));
+    const writes = nodes.filter(n => inside(n) && empty.has(populated(n)));
+    if (!writes.length) continue;
+    const outside = nodes.filter(n => !inside(n));
+    const otherWrites = new Set(outside.map(populated));
+    for (const write of writes) {
+      const name = populated(write);
+      const root = empty.get(name)!;
+      if (otherWrites.has(name) || !outside.some(n => n !== root && collection(n) === name)) continue;
+      const shadowed = nodes.some(n => n.type === "VariableDeclarator" &&
+        n.id !== root && collection(n.id) === collection(root));
+      if (shadowed || helpers.length !== 1 || fn.params.length || fn.async || fn.generator ||
+          nested.some(n => write.start >= n.start && write.end <= n.end)) return "";
+      return id.name;
+    }
+  }
+}
+
+// Reposition an explicit unreachable setup call or add a proven omission.
+// Every resulting program still goes through the full compiler and playtest.
 function positionSetup(source: string): string {
-  if (!/\b(?:init|setup|reset|start)(?:Game|Level|World|Round)?\s*\(\s*\)\s*;?\s*$/i.test(source)) return source;
+  if (!/\b(?:init|setup|reset|start)(?:Game|Level|World|Round)?\b/i.test(source)) return source;
   try {
-    const { body } = parse(source,{ecmaVersion:"latest",allowReturnOutsideFunction:true});
+    const program = parse(source,{ecmaVersion:"latest",allowReturnOutsideFunction:true});
+    const {body} = program;
     const last = body.at(-1);
+    if (last?.type === "ReturnStatement") {
+      const name = omittedSetup(program);
+      return name ? source.slice(0,last.start)+name+"();\n"+source.slice(last.start) : source;
+    }
     const frame = body.at(-2);
     if (frame?.type !== "ReturnStatement" || last?.type !== "ExpressionStatement") return source;
     const call = last.expression;
     if (call.type !== "CallExpression" || call.arguments.length || call.callee.type !== "Identifier") return source;
     const name = call.callee.name;
-    if (!body.some(node => node.type === "FunctionDeclaration" && node.id?.name === name &&
+    if (!starter.test(name) || !body.some(node => node.type === "FunctionDeclaration" && node.id?.name === name &&
       !node.params.length && !node.async && !node.generator)) return source;
     if (body.slice(0,-2).some(node => node.type === "ExpressionStatement" &&
       node.expression.type === "CallExpression" && node.expression.callee.type === "Identifier" &&
@@ -229,7 +323,19 @@ function inspectBody(source: string, checkGameplay = false, diagnostic: Diagnost
   } catch {
     return "syntax";
   }
+  if (checkGameplay && omittedSetup(program) !== undefined) {
+    diagnostic.hint = "An unused setup helper fills an empty collection. Initialize it once before returning the frame, supplying any required arguments.";
+    return "persistence";
+  }
   return checkGameplay ? playabilityIssue(body) : null;
+}
+
+// A runner must advance before the first tap. Do not require motion from
+// platformers with directional controls, puzzles or turn-based games.
+function needsScroll(prompt: string): boolean {
+  if (/\b(?:platformer|puzzle|maze|turn.based|stop|wait|left|right|arrows?|wasd|idle|top.down|free.roam|rhythm)\b/i.test(prompt)) return false;
+  return /\b(?:endless runner|auto[- ]?(?:running|runner|scrolling))\b/i.test(prompt)
+    || (/\b(?:hop|jump|leap)(?:ping|ing|s)? over\b/i.test(prompt) && /\b(?:space(?:bar)?|tap|one.button)\b/i.test(prompt));
 }
 
 export function registerFreeform(app: Hono, config: AppConfig): void {
@@ -282,6 +388,16 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
         const route = !previous && !failure ? networkBrief(prompt) : null;
         const recipe = !previous && !failure && !route ? orderBrief(prompt) : null;
         const advice: string[] = [];
+        const runner = needsScroll(prompt);
+        if (runner) {
+          advice.push("Auto-scrolling runner. Place the hero at x=150. Seed a visible obstacle and any requested pickups BEFORE returning the frame. Every frame subtract speed*dt (speed about 240 pixels/second) from each object's x, recycle offscreen objects to the right, and draw and collide using the same updated positions. Jump on tap or Space using seconds, e.g. initial vy=-680, gravity=1550. Put pickups within the jump arc. Space obstacles at least 380px apart. Draw distinct shapes for the requested actor, hazards and pickups. Add parallax and a high-contrast score panel.");
+        }
+        if (previous) {
+          advice.push("Preserve working movement, spawn and collision rules when making visual edits. Keep the setup call and paint the HUD with contrasting text on its own background. Implement every requested visual detail.");
+        }
+        if (failure && /cannot read (?:properties|property) of (?:undefined|null)|is undefined/i.test(failure)) {
+          advice.push("Check the failing object's initialization and all helper arguments. Seed actors before frame one. Never read a first or last item from an empty list. Iterate backwards when removing objects and never reuse a removed index.");
+        }
         if (/\b(?:puzzle|grid|tiles?|tetris|board|maze)\b/i.test(prompt)) {
           advice.push("For a grid, use square cells with margin inside a centered board. Use the same origin and size for hit-testing. Keep labels outside the grid. Highlight valid moves and the connected path. Draw thick shapes with rounded corners. For a rotation puzzle, store connections as N=1 E=2 S=4 W=8. Rotate clockwise via ((mask<<1)&15)|(mask>>3). Start with a continuous winding route. Use both sides of each edge to check connections and draw lines from the center to each open side.");
         }
@@ -357,7 +473,7 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
             if (attempt) steps.push({ role: "Revision", summary: "Revised the draft after a failed check." });
             steps.push({ role: "Compiler", summary: "Checked syntax and the frame function signature." });
             notify("Compiler","Game loop verified","Checked the syntax and player interface.","success");
-            return c.json({ ...draft, steps, mode: "live" } satisfies FreeformGame);
+            return c.json({ ...draft, steps, mode: "live", ...(runner ? {probe:"runner" as const} : {}) } satisfies FreeformGame);
           }
           reason = result.completion_tokens >= MAX_TOKENS ? "length" : draft;
           const tip = diagnostic.hint || "";

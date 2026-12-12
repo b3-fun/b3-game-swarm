@@ -335,3 +335,65 @@ resetGame();`;
   assert.match(game.code,/resetGame\(\);\nreturn function animate/);
   assert.equal(calls.length,1);
 });
+
+test("seeds uncalled startup collections once and keeps the corrected draft editable", async t => {
+  const code = `const world = { berries: [], logs: [], stars: [] };
+// init() is deliberately missing here
+function init(){
+  for(let i=0;i<5;i++) world.berries.push({x:240+i*80});
+  world.logs.push({x:620});
+  world.stars.push({x:10});
+}
+return function(dt,input) {
+  for(const item of world.berries) ctx.fillRect(item.x,200,12,12);
+  if(input.tap) world.logs[0].x += 20;
+};`;
+  const {post,calls} = setup(t, (_,n) => completion(JSON.stringify({
+    title:"Winter Hop", controls:"Tap to jump", code:n===1 ? code : code.replace("return function","init();\nreturn function"),
+  })));
+  const game = await (await post({prompt:"Hop over logs in the snow"})).json() as FreeformGame;
+  assert.equal(game.code, code.replace("return function","init();\nreturn function"));
+  const revised = await (await post({prompt:"Keep the same layout", previous:game.code})).json() as FreeformGame;
+  assert.equal(revised.code,game.code);
+  assert.equal(calls.length,2);
+});
+
+test("recognizes a zero-argument arrow setup without calling aliases, callbacks or unrelated helpers", async t => {
+  const cases = [
+    "const setup = () => logs.push({x: 10});",
+    "function init(){ logs.push({x:5}); } const callback = init;",
+    "function init(){ logs.push({x:5}); } function begin(){ init(); } begin();",
+    "function init(){ logs.push({x:5}); } logs.push({x:40});",
+    "function init(){ logs.push({x:5}); } function startGame(){ logs.push({x:20}); } startGame();",
+    "function init(){ ctx.fillRect(1,1,1,1); }",
+    "function reset(){ logs.push({x:5}); }",
+    "function init(){ logs.push({x:5}); }",
+  ].map((helper,i) => `let logs=[];\n${helper}\nreturn function(dt,input){ ${i===7?"if (input.tap) init();":""} ctx.fillText(logs.length,20,input.y); };`);
+  const {post,calls}=setup(t, (_,n) => completion(JSON.stringify({
+    title:"Timber",controls:"Tap to play",code:cases[n-1],
+  })));
+  for (const [i,code] of cases.entries()) {
+    const game=await (await post({prompt:"Jump over logs"})).json() as FreeformGame;
+    assert.equal(game.code,i===0 ? code.replace("return function","setup();\nreturn function") : code);
+  }
+  assert.equal(calls.length,cases.length);
+});
+
+test("asks for a focused correction when seeding requires an argument", async t => {
+  const code = "let fruit=[]; function init(count){fruit.push({x:count});} return function(dt,input){ctx.fillText(fruit.length,10,input.y);};";
+  const {post,calls} = setup(t, (_,n) => completion(JSON.stringify({
+    title:"Fruit", controls:"Tap to jump", code:n===1 ? code : code.replace("return function","init(4); return function"),
+  })));
+  const game=await (await post({prompt:"Catch fruit"})).json() as FreeformGame;
+  assert.equal(calls.length,2);
+  assert.match(calls[1].messages.at(-1)!.content,/empty collection.*required arguments/);
+  assert.match(game.code,/init\(4\)/);
+});
+
+test("initialization through Array.from remains safe with an inline factory", async t => {
+  const code = "const world={logs:[]}; function setupWorld(){world.logs=Array.from({length:3},(_,x)=>({x}));} return function(dt,input){ctx.fillRect(world.logs[0].x,input.y,10,10);};";
+  const {post,calls}=setup(t,()=>completion(JSON.stringify({title:"Forest",controls:"Tap",code})));
+  const game=await (await post({prompt:"Jump between logs"})).json() as FreeformGame;
+  assert.equal(calls.length,1);
+  assert.match(game.code,/setupWorld\(\);\nreturn function/);
+});

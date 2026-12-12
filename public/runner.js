@@ -63,6 +63,7 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
           // to the real player. The actual game starts with fresh state.
           const read = ctx.getImageData.bind(ctx);
           let sceneVisible = false;
+          let firstScene;
           for (let i = 0; i < 100; i++) {
             const result = step(0.05, {
               time: (i + 1) / 20, x: 300 + 4 * i, y: 270,
@@ -77,6 +78,21 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
               const pixels = new Uint32Array(rgba.buffer);
               for (let k=1; k<pixels.length; k+=7) {
                 if (pixels[k] !== pixels[0]) { sceneVisible = true; break; }
+              }
+              // For an auto-runner the course must move before the first
+              // jump. Ignore the HUD and the area where the player idles.
+              if (probe === "runner") {
+                if (i === 0) firstScene = pixels;
+                else {
+                  let changed = 0;
+                  for (let y=100; y<510 && changed<12; y+=2) {
+                    for (let x=290; x<950 && changed<12; x+=2) {
+                      const index = y*960+x;
+                      if (pixels[index] !== firstScene[index]) changed++;
+                    }
+                  }
+                  if (changed<12) throw new Error("The course is still. Call setup before the frame. Move obstacles and pickups left by speed*dt and draw them from their updated positions.");
+                }
               }
               if (i === 7 && !sceneVisible) throw new Error("Blank start. Draw the playable scene before any input or early return. Remove the start menu.");
             }
