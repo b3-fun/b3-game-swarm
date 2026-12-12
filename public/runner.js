@@ -42,6 +42,8 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
         if (probe) {
           // Disposable playtest. The sandbox and parent watchdog are identical
           // to the real player. The actual game starts with fresh state.
+          const read = ctx.getImageData.bind(ctx);
+          let sceneVisible = false;
           for (let i = 0; i < 100; i++) {
             const result = step(0.05, {
               time: (i + 1) / 20, x: 300 + 4 * i, y: 270,
@@ -49,6 +51,16 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
               keys: { ArrowLeft: i > 25 && i < 40, Space: i === 45 },
             });
             if (typeof result?.then === "function") throw new Error("Game frames must be synchronous.");
+            if (i === 0 || i === 7) {
+              // Check before the first synthetic input. A blank "tap to
+              // start" screen can otherwise pass a functional smoke test.
+              const rgba = read(0,0,960,540).data;
+              const pixels = new Uint32Array(rgba.buffer);
+              for (let k=1; k<pixels.length; k+=7) {
+                if (pixels[k] !== pixels[0]) { sceneVisible = true; break; }
+              }
+              if (i === 7 && !sceneVisible) throw new Error("Blank start. Draw the playable scene before any input or early return. Remove the start menu.");
+            }
           }
           reply("painted");
           return;

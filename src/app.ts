@@ -44,6 +44,8 @@ const STATIC_FILES: Record<string, { filePath: string; contentType: string; bina
   }])),
   "/b3iq-ui.css": { filePath: path.join(PUBLIC_DIR, "b3iq-ui.css"), contentType: "text/css; charset=utf-8" },
   "/styles.css": { filePath: path.join(PUBLIC_DIR, "styles.css"), contentType: "text/css; charset=utf-8" },
+  "/b3iq-activity.js": { filePath: path.join(PUBLIC_DIR, "b3iq-activity.js"), contentType: "text/javascript; charset=utf-8" },
+
   "/app.js": { filePath: path.join(PUBLIC_DIR, "app.js"), contentType: "text/javascript; charset=utf-8" },
   "/voyage.js": { filePath: path.join(PUBLIC_DIR, "voyage.js"), contentType: "text/javascript; charset=utf-8" },
   "/engine3d.js": { filePath: path.join(PUBLIC_DIR, "engine3d.js"), contentType: "text/javascript; charset=utf-8" },

@@ -64,6 +64,7 @@ export interface ChatCompletionParams {
   messages: ChatMessage[];
   temperature: number;
   max_tokens?: number;
+  onProgress?: (characters: number, lines: number) => void;
   signal?: AbortSignal;
 }
 
@@ -349,12 +350,53 @@ export class HttpB3IQClient implements B3IQClient {
         messages: params.messages,
         temperature: params.temperature,
         max_tokens: params.max_tokens ?? 130,
+        ...(params.onProgress ? { stream: true } : {}),
       }),
       signal: this.#combineSignals(this.inferTimeoutMs, params.signal),
     });
 
     if (!res.ok) {
       throw await this.#parseError(res);
+    }
+
+    if (params.onProgress && res.body && res.headers.get("content-type")?.includes("text/event-stream")) {
+      // Do not expose token text, reasoning or source before validation. Only
+      // aggregate sizes from the content channel are suitable for a public log.
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let content = "", pending = "", done = false, promptTokens = 0, completionTokens = 0;
+      try {
+        while (!done) {
+          const chunk = await reader.read();
+          pending += chunk.value ?? "";
+          if (pending.length > 262144) throw new Error("Inference stream exceeded the chunk limit");
+          const records = pending.split("\n");
+          pending = chunk.done ? "" : (records.pop() ?? "");
+          for (const record of records) {
+            if (!record.startsWith("data:")) continue;
+            const json = record.slice(5).trim();
+            if (json === "[DONE]") { done = true; break; }
+            if (!json) continue;
+            const part = JSON.parse(json);
+            if (part.error) throw new Error("Inference stream interrupted");
+            const delta = part.choices?.[0]?.delta?.content;
+            if (typeof delta === "string" && delta) {
+              content += delta;
+              if (content.length > 65536) throw new Error("Inference output too long");
+              params.onProgress(content.length,content.split("\n").length);
+            }
+            promptTokens = part.usage?.prompt_tokens ?? promptTokens;
+            completionTokens = part.usage?.completion_tokens ?? completionTokens;
+          }
+          if (chunk.done) break;
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      if (!content.trim()) throw new B3IQError(502, "empty_completion", "Inference returned no game");
+      return {
+        content, model: params.model, duration_ms: roundMs(performance.now()-started),
+        prompt_tokens: promptTokens, completion_tokens: completionTokens,
+      };
     }
 
     const data = (await res.json()) as {

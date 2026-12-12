@@ -218,3 +218,38 @@ test("browser failures are bounded data and include the original prompt on repai
   assert.ok(issue.content.includes("ctx.clearRect"));
   assert.ok(!issue.content.includes("x".repeat(160)));
 });
+
+test("the browser receives progress and a verified result from split SSE records, never a raw draft", async t => {
+  const {app,calls}=setup(t, () => {
+    const payload = ["// Title: Orchard\n", draft.slice(draft.indexOf("// Controls:"))]
+      .map(content => "data: " + JSON.stringify({choices:[{delta:{content}}]})+"\r\n\r\n").join("");
+    const encoder = new TextEncoder();
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(payload.slice(0,23)));
+        controller.enqueue(encoder.encode(payload.slice(23)+"data: [DONE]\n\n"));
+        controller.close();
+      }
+    }), {headers:{"content-type":"text/event-stream; charset=utf-8"}});
+  });
+  const response=await app.request("/api/create",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/x-ndjson"},body:JSON.stringify({prompt:"make snake"})});
+  assert.equal(response.headers.get("content-type"),"application/x-ndjson");
+  const events=(await response.text()).trim().split("\n").map(s=>JSON.parse(s));
+  assert.equal(events.at(-1).data.code,snake);
+  assert.ok(events.some(e=>e.characters === draft.length));
+  assert.equal(events[0].tool,"Inference");
+  assert.equal(events.at(-2).tool,"Compiler");
+  assert.doesNotMatch(JSON.stringify(events.slice(0,-1)),/make snake|ctx.fill|mock-provider-key/);
+  assert.equal(calls.length,1);
+});
+
+test("repeated format failures switch to a fresh implementation with the original brief", async t=>{
+  const {app,calls}=setup(t,(_,count)=>completion(count===3 ? draft.replace("return function(dt,input)", "return (dt,input) =>") : "Broken draft"));
+  const res=await app.request("/api/create",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/x-ndjson"},body:JSON.stringify({prompt:"keep the snake on the board"})});
+  const events=(await res.text()).trim().split("\n").map(s=>JSON.parse(s));
+  assert.equal(events.filter(e=>e.tone==="warning").length,2);
+  assert.equal(events.at(-1).status,200);
+  assert.match(calls[2].messages[1].content,/keep the snake/);
+  assert.ok(!JSON.stringify(calls[2]).includes("Broken draft"));
+  assert.equal(events.at(-1).data.code,snake.replace("dt,input) {","dt,input){"));
+});

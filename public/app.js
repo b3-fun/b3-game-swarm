@@ -21,6 +21,29 @@ const STUDIO_TEAMS = {
   qa: { name: "Playtesting", task: "Physics and stability checks", shape: "M20 12a8 8 0 1 1-8-8h4M9 11l4 4 9-10" },
 };
 
+// Activity is owned by the composer when the 3D player is embedded.
+// Only enumerated team descriptions and numeric telemetry enter the feed.
+const countOf = n => Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
+function studioActivity(isMod) {
+  const feed = embedded ? window.frameElement?.activity : window.B3Activity?.start({
+    title: isMod ? "Changing a 3D game" : "Building a 3D game",
+    mode: appState.meta?.demo_mode ? "demo" : "live",
+  });
+  const sent = new Set();
+  function log(id, section, title, detail, tone = "info") {
+    if (!feed || sent.has(id)) return;
+    sent.add(id);
+    feed.log(section, title, {detail, tone});
+  }
+  function finish(title, tone) {
+    if (!embedded) feed?.end(title, {tone});
+    else if (tone !== "success") log("issue", "Studio", title, "", tone);
+  }
+  log("prepare","Studio",isMod ? "Requested a 3D change" : "Requested a 3D build",
+    `${isMod ? 16 : countOf(appState.swarmSize)} roles across five teams`);
+  return { log, finish };
+}
+
 const appState = {
   meta: null,
   runs: [],
@@ -114,6 +137,11 @@ function renderPresets() {
       const preset = presets.find((p) => p.id === id);
       if (!preset) return;
       showExample(preset);
+      if (!embedded && window.B3Activity) {
+        const sample = window.B3Activity.start({title:"Exploring a 3D example", mode:"sample"});
+        sample.log("Browser","Opened a prebuilt game",{detail:"Rendered with WebGL · No live job"});
+        sample.end("Example ready", {tone:"success"});
+      }
     });
   });
 }
@@ -278,7 +306,7 @@ function renderAgent(index, agents = crew, run = appState.activeRun) {
   const isDemo = run?.mode === "demo" || (run?.mode == null && appState.meta?.demo_mode);
   const settings = roleSettings(agent,run?.spec);
   const task = appState.meta?.rosters?.[60]?.find(role=>role.role_title===agent.role_title.replace(/^Mod · /,""));
-  const summary = agent.error_message || (!isDemo && agent.output_summary) || agent.focus_hint || task?.focus_hint;
+  const summary = (agent.error_message && "This agent could not finish.") || (!isDemo && agent.output_summary) || agent.focus_hint || task?.focus_hint;
   const caption = agent.qa_result ? "Playtest" : run?.mod_prompt ? "After this change" : "Current game settings";
   $("agent-heading").textContent = run?.mod_prompt ? "Mod agent" : "Build agent";
   $("agent-detail").innerHTML = `
@@ -498,6 +526,8 @@ function renderInfrastructureProof(run) {
 }
 
 function closeEventSource() {
+  clearTimeout(appState.retryTimer);
+  appState.retryTimer = null;
   if (appState.eventSource) {
     appState.eventSource.close();
     appState.eventSource = null;
@@ -543,7 +573,9 @@ async function selectRun(runId) {
 async function startBuild(prompt, presetId = null) {
   if (appState.isBuilding || appState.isModding) return;
   closeEventSource();
+  const activity = studioActivity(false);
   $("build-feedback").hidden = true;
+  $("build-btn-label").textContent = "Starting…";
   $("build-btn").disabled = true;
   appState.isBuilding = true;
   $("history-select").disabled = true;
@@ -569,8 +601,8 @@ async function startBuild(prompt, presetId = null) {
     $("mod-btn").disabled = true;
     $("build-overlay").hidden = false;
     $("overlay-title").textContent = `Starting ${appState.swarmSize} agents`;
-    $("overlay-sub").textContent = `${appState.swarmSize / 10} waves · ${appState.swarmSize + 1} VMs`;
-    $("overlay-bar").style.width = "10%";
+    $("overlay-sub").textContent = "Preparing a shared workspace";
+    $("overlay-bar").style.width = "0%";
     setLiveStatus(`Building · ${appState.swarmSize} agents`, "warning");
     appState.engine.enterBlueprintMode();
     $("mod-status").textContent = "Changes apply while you play";
@@ -578,18 +610,21 @@ async function startBuild(prompt, presetId = null) {
     appState.activeRun = data.run;
     renderDepartments(data.run);
     updateTopKpis(data.run);
-    streamRunEvents(data.run.id, false);
+    streamRunEvents(data.run.id, false, activity);
   } catch (err) {
     setBuilding(false);
     $("build-overlay").hidden = true;
-    notifyForge("error", err.message);
-    $("build-feedback").textContent = err.message;
+    const feedback = "Could not start the 3D build. Try a different preset.";
+    activity.finish("3D build could not start", "error");
+    notifyForge("error", feedback);
+    $("build-feedback").textContent = feedback;
     $("build-feedback").hidden = false;
   }
 }
 
 async function startLiveMod(modPrompt) {
   if (!appState.activeRun || appState.isBuilding || appState.isModding) return;
+  const activity = studioActivity(true);
   appState.isModding = true;
   $("history-select").disabled = true;
   $("build-btn").disabled = true;
@@ -597,7 +632,7 @@ async function startLiveMod(modPrompt) {
   $("mod-btn-label").textContent = "Applying…";
   $("mod-status").textContent = "Starting 16 agents…";
   renderModChips();
-  setLiveStatus("Live Mod · 16 agents · 17 Firecracker VMs", "warning");
+  setLiveStatus("Preparing 16 agents", "warning");
 
   try {
     const res = await fetch(`/api/runs/${encodeURIComponent(appState.activeRun.id)}/mod`, {
@@ -607,49 +642,109 @@ async function startLiveMod(modPrompt) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Live mod failed");
-    streamRunEvents(data.run.id, true);
+    streamRunEvents(data.run.id, true, activity);
   } catch (err) {
     appState.isModding = false;
     $("history-select").disabled = false;
     $("build-btn").disabled = false;
     $("mod-btn").disabled = false;
     $("mod-btn-label").textContent = "Apply";
-    notifyForge("error", err.message);
-    $("mod-status").textContent = err.message;
+    const feedback = "Could not start the change. Try again.";
+    activity.finish("3D change could not start", "error");
+    notifyForge("error", feedback);
+    $("mod-status").textContent = feedback;
     renderModChips();
     setLiveStatus(`Live · b3os/default · 0 active VMs`, "live");
   }
 }
 
-function streamRunEvents(runId, isMod) {
+function streamRunEvents(runId, isMod, activity) {
   closeEventSource();
   const es = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);
   appState.eventSource = es;
 
+  const { log, finish } = activity;
+  function showTeam(id) {
+    if (!Object.hasOwn(STUDIO_TEAMS, id)) return;
+    const team = STUDIO_TEAMS[id];
+    log(id,"Agents",`${team.name} complete`,team.task);
+  }
+  function reportWorkspace(payload) {
+    log("base", "Sandbox", "Prepared the shared workspace",
+      `Boot ${countOf(payload.boot_ms)} ms · Setup ${countOf(payload.seed_ms)} ms`);
+  }
+  function showProgress(done, total) {
+    const n = countOf(done), all = countOf(total);
+    if (!all) return;
+    if (isMod) {
+      $("mod-status").textContent = `${n}/${all} agents finished`;
+    } else {
+      $("overlay-bar").style.width = `${Math.min(100, n / all * 100)}%`;
+      $("overlay-sub").textContent = `${n} of ${all} agents finished`;
+      $("hud-verified-text").textContent = `${n} / ${all} AGENTS FINISHED`;
+    }
+  }
+  es.addEventListener("run_snapshot", (ev) => {
+    if (appState.eventSource !== es) return;
+    const run = JSON.parse(ev.data).payload?.run;
+    if (!run) return;
+    clearTimeout(appState.retryTimer);
+    appState.retryTimer = null;
+    if (run.parent_sandbox_id) reportWorkspace(run);
+    if (run.completed_count > 0) {
+      log("resume","Studio",`${countOf(run.completed_count)} of ${countOf(run.swarm_size)} agents finished`,"Restored from the run snapshot");
+      for (const team of run.departments || []) if (team.done_count === team.target_count) showTeam(team.dept_id);
+      showProgress(run.completed_count,run.swarm_size);
+      if (!isMod) {
+        appState.activeRun = run;
+        for (const agent of run.agents || []) appState.agentStates.set(agent.agent_index,agent.status);
+        renderDepartments(run);
+      }
+    }
+    setLiveStatus("Connected to the 3D studio","live");
+  });
   es.addEventListener("parent_booted", (ev) => {
     const { payload } = JSON.parse(ev.data);
+    reportWorkspace(payload);
     if (!isMod) {
-      $("overlay-title").textContent = `Starting the crew · ${Math.round(payload.boot_ms)} ms`;
-      $("overlay-bar").style.width = "22%";
+      $("overlay-title").textContent = "Preparing the crew";
+      $("overlay-sub").textContent = "Base workspace ready";
     }
-    setLiveStatus(`Active · ${payload.active_vms} Firecracker VMs`, "warning");
+    setLiveStatus(`${countOf(payload.active_vms)} active VMs`, "warning");
   });
-
   es.addEventListener("wave_forked", (ev) => {
     const { payload } = JSON.parse(ev.data);
+    const wave = countOf(payload.wave_index) + 1;
+    log(`fork-${wave}-${countOf(payload.vms_spawned)}`,"Sandboxes",
+      `Forked ${countOf(payload.count)} workspaces`,
+      `Wave ${wave} · ${countOf(payload.duration_ms)} ms · ${countOf(payload.active_vms)} active VMs`);
     if (!isMod && appState.activeRun) {
       appState.activeRun.vms_spawned = payload.vms_spawned;
       appState.activeRun.peak_active_vms = payload.peak_active_vms;
-      const pct = Math.min(70, 26 + (payload.wave_index + 1) * 11);
-      $("overlay-bar").style.width = `${pct}%`;
-      $("overlay-sub").textContent =
-        `Wave ${payload.wave_index + 1} COW-forked ×${payload.count} VMs in ${Math.round(payload.duration_ms)}ms · ${payload.active_vms} live VMs`;
+      if (!appState.activeRun.completed_count) {
+        $("overlay-title").textContent = "Building the scene";
+        $("overlay-sub").textContent = `${countOf(payload.active_vms)} active workspaces`;
+      }
     }
-    setLiveStatus(`Forked · ${payload.active_vms} live Firecracker VMs`, "warning");
+    setLiveStatus(`${countOf(payload.active_vms)} active VMs`, "warning");
+  });
+  es.addEventListener("wave_cleaned", (ev) => {
+    const { payload } = JSON.parse(ev.data);
+    log("recycle","Cleanup","Finished a sandbox wave",
+      `Wave ${countOf(payload.wave_index)+1} · ${countOf(payload.cleaned_count)} workers · ${countOf(payload.cleaned_ms)} ms cleanup`);
   });
 
   es.addEventListener("agent_done", (ev) => {
     const { payload } = JSON.parse(ev.data);
+    showProgress(payload.completed_count,payload.total_count);
+    if (payload.infer_ms > 0) log("inference","Inference","Received agent responses",
+      "Model output informs each team's game settings");
+    if (payload.qa_result) {
+      log("test","Playtest","Testing movement and stability",
+        `${countOf(payload.qa_result.ticks_simulated)} ticks in the first reported simulation`);
+    } else if (payload.exec_ms != null) {
+      log("check","Validation","Checking scene settings","Blueprint checks run in individual workspaces");
+    }
     if (!isMod && appState.activeRun) {
       appState.agentStates.set(payload.agent_index, "done");
       const agent = appState.activeRun.agents?.[payload.agent_index];
@@ -661,15 +756,12 @@ function streamRunEvents(runId, isMod) {
         if (dept.status === "pending") dept.status = "running";
       }
       renderDepartments(appState.activeRun);
-      $("hud-verified-text").textContent =
-        `BUILDING · ${payload.completed_count}/${payload.total_count} AGENTS VERIFIED…`;
-    } else if (isMod) {
-      $("mod-status").textContent = `${payload.completed_count}/${payload.total_count} agents finished`;
     }
   });
 
   es.addEventListener("dept_done", (ev) => {
     const { payload } = JSON.parse(ev.data);
+    showTeam(payload.dept_id);
     if (isMod) return;
     if (appState.activeRun) {
       appState.activeRun.departments = payload.departments;
@@ -680,12 +772,10 @@ function streamRunEvents(runId, isMod) {
 
     // REAL-TIME PROGRESSIVE 3D ASSEMBLY IN WEBGL!
     if (payload.dept_id === "world") {
-      $("overlay-title").textContent = "Creating the world…";
-      $("overlay-bar").style.width = "48%";
+      $("overlay-title").textContent = "Adding models and materials";
       appState.engine.loadSpec(payload.spec, "world");
     } else if (payload.dept_id === "assets") {
-      $("overlay-title").textContent = "Building characters…";
-      $("overlay-bar").style.width = "72%";
+      $("overlay-title").textContent = "Assembling gameplay and sound";
       appState.engine.loadSpec(payload.spec, "assets");
     } else if (payload.dept_id === "audio") {
       $("build-overlay").hidden = true;
@@ -706,6 +796,7 @@ function streamRunEvents(runId, isMod) {
       appState.activeRun.spec = payload.spec;
     }
     appState.engine.applyLiveMod(payload.spec);
+    log("edit", "Browser", "Applied changes to the 3D scene", "Kept the current game loaded", "success");
     appState.audio.updateSpec(payload.spec.audio);
     appState.audio.playModMorph();
     if (matchMedia("(max-width:700px)").matches) {
@@ -720,6 +811,21 @@ function streamRunEvents(runId, isMod) {
   es.addEventListener("mod_applied", (ev) => showPatch(JSON.parse(ev.data).payload));
   es.addEventListener("run_done", async (ev) => {
     const { payload } = JSON.parse(ev.data);
+    if (appState.eventSource !== es || !payload.run) return;
+    const run = payload.run;
+    const tested = countOf(run.qa_total_count);
+    const passed = countOf(run.qa_passed_count);
+    const released = countOf(run.vms_cleaned), created = countOf(run.vms_spawned);
+    if (run.completion_tokens > 0 && run.mode !== "demo") log("tokens","Inference","Model usage recorded",
+      `${countOf(run.prompt_tokens).toLocaleString()} input · ${countOf(run.completion_tokens).toLocaleString()} output tokens`);
+    if (tested) log("tests","Playtest",`${passed}/${tested} crash-free simulations`,
+      "Based on reported test results",passed === tested ? "success" : "warning");
+    if (created) log("cleanup","Cleanup",`${released}/${created} workspaces released`,
+      released === created ? "Run cleanup complete" : "Some releases were not confirmed",
+      released === created ? "success" : "warning");
+    const issue = passed < tested || released < created;
+    const done = () => finish(issue ? "3D run needs review" : isMod ? "3D changes applied" : "3D game ready",
+      issue ? "warning" : "success");
     closeEventSource();
 
     if (isMod) {
@@ -736,6 +842,7 @@ function streamRunEvents(runId, isMod) {
         appState.activeRun.display_title = appState.activeRun.spec.title;
         updateTopKpis(appState.activeRun);
       }
+      done();
       notifyForge("edited", appState.activeRun?.spec?.mod_history?.at(-1)?.summary);
       void refreshRunsList().catch(() => {});
       setLiveStatus(`Live · ${appState.meta?.model || "b3os/default"} · 0 active VMs`, "live");
@@ -758,12 +865,13 @@ function streamRunEvents(runId, isMod) {
     appState.audio.updateSpec(finalRun.spec.audio);
     setLiveStatus(`Live · ${finalRun.model} · ${payload.active_vms ?? 0} active VMs`, "live");
 
+    done();
     notifyForge("built");
     await refreshRunsList().catch(() => {});
   });
 
-  es.addEventListener("run_error", (ev) => {
-    const { payload } = JSON.parse(ev.data);
+  function fail(disconnected = false) {
+    if (appState.eventSource !== es) return;
     closeEventSource();
     setBuilding(false);
     appState.isModding = false;
@@ -773,12 +881,21 @@ function streamRunEvents(runId, isMod) {
     $("mod-btn-label").textContent = "Apply";
     $("build-overlay").hidden = true;
     const feedback = isMod ? $("mod-status") : $("build-feedback");
-    feedback.textContent = payload.error || "Run failed";
+    feedback.textContent = disconnected ? "Connection lost. Check saved builds for the result." : "The 3D run stopped. Try again.";
+    finish(disconnected ? "3D updates disconnected" : "3D run stopped", "error");
     notifyForge("error", feedback.textContent);
     feedback.hidden = false;
     setLiveStatus("Run failed", "error");
     renderModChips();
-  });
+  }
+  es.addEventListener("run_error", () => fail());
+  es.onerror = () => {
+    if (appState.eventSource !== es) return;
+    log("retry","Connection","Reconnecting","The build may still be running","warning");
+    setLiveStatus("Reconnecting…", "warning");
+    if (es.readyState === EventSource.CLOSED) return fail(true);
+    appState.retryTimer ??= setTimeout(() => fail(true), 15000);
+  };
 }
 
 async function refreshRunsList() {

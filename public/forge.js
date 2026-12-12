@@ -37,10 +37,32 @@ function updateForm() {
     ? current ? "Edit colors, speed, difficulty or weather." : "Pirate ship, drift race, Mars rover, fortress or submarine."
     : offline ? "Offline preview · Try space golf, flower memory or a pirate ship." : "";
 }
+let activity;
+function activityPanel(open) {
+  $("activity-panel").hidden = !open;
+  $("activity-toggle").setAttribute("aria-expanded",String(open));
+  if (open && activity && !busy) activity.show();
+}
+$("activity-toggle").onclick = () => activityPanel($("activity-panel").hidden);
+function beginActivity(three,sample) {
+  $("forge-activity").hidden = !!sample;
+  $("activity-panel").classList.toggle("overlay",!!current || three);
+  $("draft-count").hidden = true;
+  $("activity-toggle").hidden = !!sample;
+  activity = sample ? null : window.B3Activity.start({
+    title:three ? (current?"3D live edit":"3D studio") : (current?"Canvas revision":"Canvas build"),
+    mode:offline?"demo":"live",target:$("forge-activity"),
+  });
+  if (activity) activity.log("Workspace",current?"Loaded the previous version":"Received your brief");
+  activityPanel(true);
+}
 function progress(label = "") {
   busy = !!label;
   $("progress").textContent = label;
   $("progress").hidden = !label;
+  $("building").hidden = !label;
+  if (!label) activityPanel(false);
+  else if (!activity) activityPanel(true);
   $("suggestions").hidden = busy || !current;
   updateForm();
 }
@@ -58,7 +80,9 @@ function activate() {
 function fresh() {
   if (busy) return;
   player?.stop();
-  player = current = studio = thread = null;
+  player = current = studio = thread = activity = null;
+  $("activity-toggle").hidden = true;
+  $("forge-activity").hidden = true;
   $("mount").replaceChildren();
   $("stage").classList.remove("three");
   document.body.classList.remove("active");
@@ -73,10 +97,16 @@ function fresh() {
 }
 function fail(message, retry) {
   progress();
-  say(message, "error");
+  const turn = say(message, "error");
+  if (retry) {
+    const again = create("button","Retry build","b3-btn b3-btn-raised");
+    again.onclick = () => {if (!busy && !$("idea").value.trim().length) $("idea").value = retry; $("composer").requestSubmit();};
+    turn.append(document.createElement("br"),again);
+  }
   if (!current) {
     $("game-title").textContent = "Try again";
-    $("hint").textContent = message;
+    $("hint").textContent = "";
+    if(activity) activityPanel(true);
     $("suggestions").hidden = false;
     $("suggestions").replaceChildren();
     suggestions(["Try a sample"], fresh);
@@ -119,6 +149,7 @@ function describe(v) {
   $("messages").scrollTop = $("messages").scrollHeight;
 }
 function show(v) {
+  $("activity-panel").classList.add("overlay");
   current = v;
   $("engine").value = v.three ? "swarm" : "canvas";
   $("game-title").textContent = v.title;
@@ -145,8 +176,38 @@ function show(v) {
   });
 }
 async function fetchGame(url, options = {}) {
-  const res = await fetch(url, { ...options, signal: AbortSignal.timeout(100000) });
-  const data = await res.json();
+  const res = await fetch(url, { ...options, signal: AbortSignal.timeout(145000) });
+  if (res.headers.get("content-type")?.includes("application/x-ndjson") && res.body) {
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = "";
+    try {
+      while (true) {
+        const data = await reader.read();
+        if (data.done) break;
+        pending += data.value;
+        const records = pending.split("\n");
+        pending = records.pop();
+        for (const line of records) {
+          if (!line) continue;
+          const item = JSON.parse(line);
+          if (item.type === "result") {
+            if (item.status >= 400) throw new Error(item.data.detail || "No draft was returned.");
+            return item.data;
+          }
+          if (item.type !== "activity") continue;
+          if (item.characters) {
+            $("draft-count").hidden = false;
+            $("draft-count").textContent = item.lines + " lines · " + (item.characters/1000).toFixed(1)+"k chars";
+            if (item.message === "Receiving code") continue;
+          } else if (item.tool === "Inference") $("draft-count").hidden = true;
+          activity.log(item.tool,item.message,{detail:item.detail,tone:item.tone});
+          if (!item.tone || item.tone==="info") progress(item.message+"…");
+        }
+      }
+    } finally { await reader.cancel().catch(()=>{}); }
+    throw new Error("The connection closed before the game arrived. Retry this build.");
+  }
+  const data = await res.json().catch(()=>({detail:"The game service is unavailable. Retry in a moment."}));
   if (!res.ok) throw new Error(data.detail || "Build unavailable. Try again shortly.");
   return data;
 }
@@ -168,27 +229,31 @@ function playtest(code) {
 
 async function generate(prompt, previous) {
   let failure;
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < 3; i++) {
     const result = await fetchGame("/api/create", {
-      method:"POST", headers:{"content-type":"application/json"},
+      method:"POST", headers:{"content-type":"application/json",accept:"application/x-ndjson"},
       body:JSON.stringify({prompt,previous,failure}),
     });
     if (result.mode !== "live") return result;
     progress("Playtesting…");
+    activity.log("Player","Testing 100 frames",{detail:"Simulating taps, drags and keyboard input in an isolated browser worker."});
     try {
       await playtest(result.code);
+      activity.log("Player","Passed the browser playtest",{tone:"success"});
       if (failure) result.steps.push({role:"Repair",summary:"Revised the draft after a player error."});
       result.steps.push({role:"Player",summary:"Ran 100 frames with pointer and keyboard input in an isolated browser worker."});
       return result;
     } catch (error) {
       if (/browser|OffscreenCanvas|startup timed out/i.test(error.message)) throw error;
-      if (failure) break;
+      const reason = error.message.slice(0,160);
+      activity.log("Player","Playtest stopped",{tone:"warning",detail:reason});
+      if (failure && (i === 2 || failure === reason)) break;
       previous = result.code;
       failure = error.message.slice(0,160) || "Runtime error";
       progress("Fixing a playtest error…");
     }
   }
-  throw new Error("The new version stopped during playtesting. Try a smaller change.");
+  throw new Error("The game stopped during playtesting. Open Activity for details or retry the build.");
 }
 
 function openStudio() {
@@ -235,21 +300,25 @@ async function submit(prompt, sample) {
   // Auto only enters the 3D studio for an unambiguous sailing request.
   const pirate = /^(?:(?:make|create|build|give|generate)(?: me)? )?(?:a )?(?:3d )?pirate(?: ship| sailing| voyage)?(?: game| simulator)?[.!]?$/i.test(prompt);
   const three = current?.three ?? (sample === "sea" || $("engine").value === "swarm" || ($("engine").value === "auto" && pirate));
-  progress(sample ? "Opening example…" : current ? "Updating your game…" : "Building your game…");
+  beginActivity(three,sample);
+  progress(sample ? "Opening example…" : three ? "Opening the studio…" : "Preparing your game…");
   try {
     if (three) {
       await openStudio();
+      studio.activity = activity;
+      $("building").hidden = true;
       const v = {three:true, prompt, title:"Corsair Cove", message:"Playable example. Edit it to build your own version.", controls:"Choose Play to steer. Use the arrows to sail and Space for a burst of wind."};
       if (!sample) {
         if (current && !current.id) {
-          progress("Building the base game…");
+          activity.log("Studio","Building the base game");
           const base = await runStudio("build", current.prompt);
           current = {...current,...base};
-          progress("Applying your change…");
+          activity.log("Studio","Applying your change");
         }
         const result = await runStudio(current?.id ? "edit" : "build", prompt);
         Object.assign(v, result, {message:result.message || "Ready to play. Inspect the crew in the 3D studio."});
       }
+      activity?.end("Ready to play");
       show(v);
       record(v);
     } else {
@@ -258,6 +327,7 @@ async function submit(prompt, sample) {
       const message = sample ? "Playable example. Try changing the rules or colors." :
         current ? "Updated from version " + current.version + "." : "Ready to play.";
       const v = {...result, prompt, version, message};
+      activity?.end("Ready to play");
       show(v);
       record(v);
     }
@@ -268,6 +338,7 @@ async function submit(prompt, sample) {
       $("stage").classList.remove("three");
       if (three) $("engine").value = "canvas";
     }
+    activity?.end("Build stopped",{tone:"error"});
     fail(error.message, prompt);
   }
 }
