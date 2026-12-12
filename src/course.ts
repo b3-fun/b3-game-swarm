@@ -22,7 +22,7 @@ function settings(code:string): Design | undefined {
 export function courseBrief(prompt:string, previous:string) {
   const old = settings(previous);
   if (previous && !old) return null;
-  if (old && !/(?:day|noon|morning|sunny|evening|sunrise|dusk|dawn|easier|beginner|harder|faster|slower|colors?|colour|tail|legs|palette|night|stars?|sky|day|mountains?|snow|forest|robot|desert|meadow|moon|rabbit|cat|fox|dog|sunset|twilight|berries|coins?|gems?|carrots?|logs?|rocks?|cactus|cones?)/i.test(prompt)) return null;
+  if (old && !/\b(?:day(?:light|time)?|noon|morning|sunny|evening|sunrise|dusk|dawn|easier|beginners?|harder|faster|slower|speed|pace|colors?|colour|tail|legs|palette|night(?:time)?|stars?|starry|sky|mountains?|snowy?|forest|robot|desert|meadow|moon|rabbit|cat|fox|dog|sunset|twilight|berries|coins?|gems?|carrots?|logs?|rocks?|cactus|cones?)\b/i.test(prompt)) return null;
   if (!old && (!/\b(fox|cat|kitten|rabbit|bunny|dog|puppy|robot)\b/i.test(prompt)
     || !/\b(collect|pick up|grab|gather|catch)/i.test(prompt))) return null;
   if (/\b(3d|multiplayer|double[- ]jump|fly|swim|run backwards|power.?ups?|platforms?|racing|enemies|no obstacles|reverse|gravity|boss|puzzle|shooter|shoot|dash)\b/i.test(prompt)) return null;
@@ -51,7 +51,10 @@ export function courseDraft(prompt:string, content:string, previous:string) {
     .replace(/\bsnowy\b/,"snow").replace(/\bkitten\b/,"cat").replace(/\bpuppy\b/,"dog");
   for (const key of ["hero","obstacle","pickup","scene"] as const) {
     const hit = fields[key].find(value=>new RegExp("\\b"+value+"s?\\b").test(names));
-    if (hit) spec[key]=hit;
+    // A request for stars in the night sky should not replace the player's collectibles.
+    const skyStars = key==="pickup" && hit==="star" && /\b(?:sky|night|background)\b/.test(names)
+      && !/\b(?:collect\w*|catch\w*|gather\w*|pick up|grab\w*|pickups?)\b/.test(names);
+    if (hit && !skyStars) spec[key]=hit;
     else if (old) spec[key]=old[key];
   }
   if (/\borange (?:little )?(fox|cat|dog|rabbit|robot)\b/i.test(prompt)) spec.color="#ff872d";
@@ -66,6 +69,7 @@ export function courseDraft(prompt:string, content:string, previous:string) {
   const speed = Number(data.speed);
   spec.speed = /easier|beginners?|slower/i.test(prompt) ? 200 :
     /harder|faster/i.test(prompt) ? Math.min(320,(old?.speed??235)+50) :
+    old && !/\b(?:speed|pace)\b/i.test(prompt) ? old.speed :
     Math.max(200,Math.min(320,Number.isFinite(speed)?speed:old?.speed??240));
   spec.pattern = typeof data.pattern === "string" && /^[123]{4,12}$/.test(data.pattern) ? String(data.pattern) : old?.pattern??"123213";
   if (old && !/pickups?|pattern|groups?|sequence|clusters?|level layout/i.test(prompt)) spec.pattern=old.pattern;

@@ -9,11 +9,17 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
       self.onmessage = null;
       const reply = channel.postMessage.bind(channel);
       const truncate = Function.prototype.call.bind(String.prototype.slice);
+      let frameNumber = 0;
       const fail = error => {
         let message = "The game stopped unexpectedly.";
         try {
           const detail = error?.message;
-          if (typeof detail === "string") message = truncate(detail, 0, 160);
+          if (typeof detail === "string") message = truncate(detail, 0, 125);
+          // Only expose the position within the draft, never the stack.
+          const loc = typeof error?.stack === "string" && /forge-body\.js:(\d{1,5}):(\d{1,5})/.exec(truncate(error.stack,0,1200));
+          if (loc && +loc[1]>3 && +loc[1]<16388) {
+            message += " · Line " + (+loc[1]-3) + ":" + loc[2] + (probe ? " · Frame " + frameNumber : "");
+          }
         } catch { /* Never serialize a thrown object back into the frame. */ }
         reply({ error: message || "Game error" });
       };
@@ -35,7 +41,7 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
             }
           }
         }
-        const ctx = surface.getContext("2d");
+        const ctx = surface.getContext("2d", {willReadFrequently:!!probe});
         if (!ctx) throw new Error("Canvas rendering is unavailable.");
         if (probe) {
           // A frame with missing scores or a NaN timer still has pixels.
@@ -46,6 +52,18 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
               if (label == null || /(?:undefined|NaN|\bInfinity\b|\[object Object\])/.test(String(label))) {
                 throw new Error("Invalid display value. Initialize scores, timers and actors before frame one. Call your setup function once before returning the loop.");
               }
+              const [x,y,maxWidth]=args;
+              if (!Number.isFinite(+x) || !Number.isFinite(+y)) throw new Error("Non-finite text position. Initialize all HUD coordinates.");
+              // Score labels are stationary. Avoid flagging particles, signs
+              // and other scenery legitimately scrolling off the screen.
+              if (/^(?:score|time|lives|points|level|distance|coins|health)\s*[:0-9]/i.test(String(label))) {
+                const m=ctx.getTransform(), w=Math.min(ctx.measureText(label).width,maxWidth??Infinity);
+                const shift=ctx.textAlign==="center"?.5:/right|end/.test(ctx.textAlign)?1:0;
+                const left=m.a*(x-w*shift)+m.e,right=left+w*m.a,base=m.d*y+m.f;
+                if (!m.b&&!m.c&&base>=0&&base<110&&left<960&&right>0&&(left< -5||right>965)) {
+                  throw new Error("HUD clipped. Fit the score and time within 960 pixels, using textAlign and fillText maxWidth.");
+                }
+              }
               return draw(label,...args);
             };
           }
@@ -53,53 +71,69 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
         // Helpers declared outside the frame sometimes read input or dt.
         // Keep those bindings local to this game's isolated worker factory.
         // Only the current frame's data is in scope, never the control port.
-        const makeGame = new Function("ctx","W","H","input","dt",
+        const makeGame = new Function("ctx","W","H","input","dt","Math",
           '"use strict"; const frame = (()=>{\n' + source +
-          '\n})(); return typeof frame === "function" ? (delta,keys)=>{dt=delta;input=keys;return frame(dt,input)} : null;');
-        const step = makeGame(ctx,960,540,{time:0,x:480,y:270,tap:false,down:false,keys:{}},0);
-        if (typeof step !== "function") throw new Error("The game needs a frame function.");
+          '\n})(); return typeof frame === "function" ? (delta,keys)=>{dt=delta;input=keys;return frame(dt,input)} : null;\n//# sourceURL=forge-body.js');
+        function start() {
+          let seed=0x537df4;
+          const math=probe ? Object.create(Math,{random:{value:()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296)}}) : Math;
+          const step = makeGame(ctx,960,540,{time:0,x:480,y:270,tap:false,down:false,keys:{},pointers:[]},0,math);
+          if (typeof step !== "function") throw new Error("The game needs a frame function.");
+          return step;
+        }
         if (probe) {
-          // Disposable playtest. The sandbox and parent watchdog are identical
-          // to the real player. The actual game starts with fresh state.
+          // A short idle pass and a second run with the same random seed
+          // distinguish visible input response from autonomous animation.
           const read = ctx.getImageData.bind(ctx);
-          let sceneVisible = false;
-          let firstScene;
-          for (let i = 0; i < 100; i++) {
-            const result = step(0.05, {
-              time: (i + 1) / 20, x: 300 + 4 * i, y: 270,
-              down: i >= 8 && i < 18, tap: i === 8 || i === 72,
-              keys: { ArrowLeft: i > 25 && i < 40, Space: i === 45 },
-            });
-            if (typeof result?.then === "function") throw new Error("Game frames must be synchronous.");
-            if (i === 0 || i === 7) {
-              // Check before the first synthetic input. A blank "tap to
-              // start" screen can otherwise pass a functional smoke test.
-              const rgba = read(0,0,960,540).data;
-              const pixels = new Uint32Array(rgba.buffer);
-              for (let k=1; k<pixels.length; k+=7) {
-                if (pixels[k] !== pixels[0]) { sceneVisible = true; break; }
+          const capture=()=>new Uint32Array(read(0,0,960,540).data.buffer);
+          function changed(a,b,x0=0,y0=0,x1=960,y1=540) {
+            let n=0;
+            for (let y=y0;y<y1;y+=3) for(let x=x0;x<x1;x+=3) {
+              const k=y*960+x;
+              if (a[k] !== (b ? b[k] : a[0]) && ++n>=12) return true;
+            }
+            return false;
+          }
+          function simulate(step,i,play) {
+            frameNumber=i+1;
+            const tap=play&&(i===8||i===72),down=play&&((i>=8&&i<18)||(i>=72&&i<80));
+            const x=play && i>=8 ? 160+5*(i%57) : 480;
+            const pointers=down ? [{id:1,startX:200,startY:270,x,y:270,tap},
+              {id:2,startX:730,startY:310,x:960-x,y:310,tap}] : [];
+            const keys=play ? {KeyD:i>=8&&i<16,ArrowLeft:i>=8&&i<16,
+              ArrowUp:i>=26&&i<36,KeyS:i>=26&&i<36,Space:i===45,ArrowRight:i>=58&&i<69} : {};
+            const output=step(.05,{time:(i+1)/20,x,y:270,tap,down,keys,pointers});
+            if (typeof output?.then === "function") throw new Error("Game frames must be synchronous.");
+          }
+          const idle=start();
+          for(let i=0;i<16;i++)simulate(idle,i,false);
+          const reference=capture();
+          if (ctx.reset) ctx.reset(); else { ctx.resetTransform(); ctx.clearRect(0,0,960,540); }
+          frameNumber=0;
+          const game=start();
+          let first,motion=false,response=false,blank=0;
+          for(let i=0;i<100;i++){
+            simulate(game,i,true);
+            if (![0,7,15,44,74,99].includes(i))continue;
+            const pixels=capture();
+            if (i===0)first=pixels;
+            blank=changed(pixels)?0:blank+1;
+            if (blank>=2)throw new Error(i===7?"Blank start. Draw a playable scene before input.":"The scene disappears. Paint the whole scene every frame, including the end screen.");
+            if (i===7) {
+              motion=changed(pixels,first);
+              if (probe==="runner" && !changed(pixels,first,290,100,950,510)) {
+                throw new Error("The course is still. Seed obstacles and pickups before returning, move them with dt and draw their updated positions.");
               }
-              // For an auto-runner the course must move before the first
-              // jump. Ignore the HUD and the area where the player idles.
-              if (probe === "runner") {
-                if (i === 0) firstScene = pixels;
-                else {
-                  let changed = 0;
-                  for (let y=100; y<510 && changed<12; y+=2) {
-                    for (let x=290; x<950 && changed<12; x+=2) {
-                      const index = y*960+x;
-                      if (pixels[index] !== firstScene[index]) changed++;
-                    }
-                  }
-                  if (changed<12) throw new Error("The course is still. Call setup before the frame. Move obstacles and pickups left by speed*dt and draw them from their updated positions.");
-                }
-              }
-              if (i === 7 && !sceneVisible) throw new Error("Blank start. Draw the playable scene before any input or early return. Remove the start menu.");
+            }
+            if (i===15) {
+              response=changed(pixels,reference);
+              if (probe==="race" && !response) throw new Error("The race did not react to steering. Update both pilots from independent input.");
             }
           }
-          reply("painted");
+          reply({checked:true,motion,response});
           return;
         }
+        const step=start();
         channel.onmessage = ({ data: { dt, input } }) => {
           try {
             const result = step(dt, input);
@@ -119,27 +153,33 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
   // Only this trusted code sees the frame, its input events or a link to the host.
   function gameFrame(workerSource) {
     const canvas = document.querySelector("canvas");
-    const input = { time: 0, x: 480, y: 270, down: false, tap: false, keys: {} };
-    let pointer = null;
+    const input = {time:0,x:480,y:270,down:false,tap:false,keys:{},pointers:[]};
+    const contacts = new Map();
     function position(e) {
-      const box = canvas.getBoundingClientRect();
-      input.x = Math.max(0, Math.min(960, (e.clientX - box.left) * 960 / box.width));
-      input.y = Math.max(0, Math.min(540, (e.clientY - box.top) * 540 / box.height));
+      const box=canvas.getBoundingClientRect();
+      const x=Math.max(0,Math.min(960,(e.clientX-box.left)*960/box.width));
+      const y=Math.max(0,Math.min(540,(e.clientY-box.top)*540/box.height));
+      if (e.isPrimary) {input.x=x;input.y=y}
+      const point=contacts.get(e.pointerId);
+      if(point)Object.assign(point,{x,y});
+      return {x,y};
     }
     canvas.onpointerdown = e => {
-      if (!e.isPrimary) return;
-      canvas.focus({ preventScroll: true });
-      pointer = e.pointerId;
-      canvas.setPointerCapture(pointer);
-      position(e);
-      input.down = input.tap = true;
+      if (contacts.size>=8) return;
+      canvas.focus({preventScroll:true});
+      canvas.setPointerCapture(e.pointerId);
+      const {x,y}=position(e);
+      contacts.set(e.pointerId,{id:e.pointerId,startX:x,startY:y,x,y,tap:true});
+      if (e.isPrimary) input.down=input.tap=true;
     };
-    canvas.onpointermove = e => { if (e.isPrimary) position(e); };
-    canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = e => {
-      if (e.pointerId !== pointer) return;
-      if (e.type === "pointerup") position(e);
-      pointer = null;
-      input.down = false;
+    canvas.onpointermove=position;
+    canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+      const point=contacts.get(e.pointerId);
+      if(!point)return;
+      if(e.type==="pointerup")position(e);
+      if(point.tap&&e.type!=="pointercancel")point.released=true;
+      else contacts.delete(e.pointerId);
+      if(e.isPrimary)input.down=false;
     };
     canvas.oncontextmenu = e => e.preventDefault();
     window.onkeyup = e => { delete input.keys[e.code]; };
@@ -151,7 +191,7 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
     window.onblur = () => {
       input.keys = {};
       input.down = input.tap = false;
-      pointer = null;
+      contacts.clear();
     };
 
     window.onmessage = event => {
@@ -183,7 +223,12 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
         previous = time;
         watchdog(1200);
         input.time += dt;
-        port.postMessage({ dt, input });
+        input.pointers=Array.from(contacts.values());
+        port.postMessage({dt,input});
+        for(const point of input.pointers) {
+          if(point.released)contacts.delete(point.id);
+          else point.tap=false;
+        }
         input.tap = false;
       }
       try {
@@ -202,6 +247,10 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
           if (ended) return;
           clearTimeout(timer);
           if (data?.error) return finish(data.error);
+          if (data?.checked) {
+            host.postMessage({checked:true,motion:data.motion===true,response:data.response===true});
+            return;
+          }
           if (!ready && data === "painted") {
             ready = true;
             host.postMessage("ready");
@@ -251,6 +300,7 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
       if (ended) return;
       clearTimeout(timer);
       if (data?.error) return fail(data.error);
+      if (probe && data?.checked) return onReady?.(data);
       if (data === "ready") {
         if (!probe && (document.activeElement === document.body || document.activeElement?.tagName === "BUTTON")) {
           frame.focus({ preventScroll: true });

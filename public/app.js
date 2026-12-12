@@ -43,7 +43,7 @@ function studioActivity(isMod) {
   }
   log("prepare","Studio",isMod ? "Requested a 3D change" : "Requested a 3D build",
     `${isMod ? 16 : countOf(appState.swarmSize)} roles across five teams`);
-  return { log, finish };
+  return { log, finish, feed };
 }
 
 const appState = {
@@ -682,7 +682,31 @@ function streamRunEvents(runId, isMod, activity) {
   const es = new EventSource(`/api/runs/${encodeURIComponent(runId)}/events`);
   appState.eventSource = es;
 
-  const { log, finish } = activity;
+  const { log, finish, feed } = activity;
+  let fleet;
+  function snapshot() {
+    if (!fleet || appState.eventSource !== es || !feed?.snapshot) return;
+    const simulated = fleet.mode === "demo" || appState.meta.demo_mode;
+    const agents = fleet.agents.map((agent, i) => {
+      const team = STUDIO_TEAMS[agent.dept_id];
+      return {
+        key: fleet.id + "-" + agent.agent_index,
+        label: agent.role_title,
+        group: team?.name || agent.dept_name,
+        status: agent.status,
+        detail: (simulated ? "Demo · " : "") + (team?.task || "Game design"),
+        ms: agent.total_ms ?? undefined,
+        inspect: () => {
+          if (embedded) window.frameElement?.dispatchEvent(new Event("inspect-crew"));
+          renderAgent(i, fleet.agents, fleet);
+        },
+      };
+    });
+    feed.snapshot({ agents, ...(!simulated && {
+      vms:fleet.vms_spawned, released:fleet.vms_cleaned,
+      costUsd:fleet.cost_usd > 0 ? fleet.cost_usd : undefined,
+    }) });
+  }
   function showTeam(id) {
     if (!Object.hasOwn(STUDIO_TEAMS, id)) return;
     const team = STUDIO_TEAMS[id];
@@ -709,6 +733,9 @@ function streamRunEvents(runId, isMod, activity) {
     if (!run) return;
     clearTimeout(appState.retryTimer);
     appState.retryTimer = null;
+    // Keep mod events on their own roster instead of changing the base run.
+    fleet = { ...run, agents: run.agents.map(agent=>({...agent})) };
+    snapshot();
     if (run.parent_sandbox_id) reportWorkspace(run);
     if (run.completed_count > 0) {
       log("resume","Studio",`${countOf(run.completed_count)} of ${countOf(run.swarm_size)} agents finished`,"Restored from the run snapshot");
@@ -725,6 +752,10 @@ function streamRunEvents(runId, isMod, activity) {
   es.addEventListener("parent_booted", (ev) => {
     const { payload } = JSON.parse(ev.data);
     reportWorkspace(payload);
+    if (fleet) {
+      fleet.vms_spawned = Math.max(1, fleet.vms_spawned || 0);
+      snapshot();
+    }
     if (!isMod) {
       $("overlay-title").textContent = "Preparing the crew";
       $("overlay-sub").textContent = "Base workspace ready";
@@ -734,6 +765,14 @@ function streamRunEvents(runId, isMod, activity) {
   es.addEventListener("wave_forked", (ev) => {
     const { payload } = JSON.parse(ev.data);
     const wave = countOf(payload.wave_index) + 1;
+    if (fleet) {
+      fleet.vms_spawned = payload.vms_spawned;
+      const assigned = fleet.agents.filter(a => a.wave_index === payload.wave_index && !a.sandbox_id);
+      for (const [i,id] of (payload.sandbox_ids || []).entries()) {
+        if (assigned[i]) Object.assign(assigned[i], { sandbox_id:id, status:"running" });
+      }
+      snapshot();
+    }
     log(`fork-${wave}-${countOf(payload.vms_spawned)}`,"Sandboxes",
       `Forked ${countOf(payload.count)} workspaces`,
       `Wave ${wave} · ${countOf(payload.duration_ms)} ms · ${countOf(payload.active_vms)} active VMs`);
@@ -749,12 +788,21 @@ function streamRunEvents(runId, isMod, activity) {
   });
   es.addEventListener("wave_cleaned", (ev) => {
     const { payload } = JSON.parse(ev.data);
+    if (fleet) {
+      fleet.vms_cleaned = Math.min(fleet.vms_spawned, (fleet.vms_cleaned || 0) + countOf(payload.cleaned_count));
+      snapshot();
+    }
     log("recycle","Cleanup","Finished a sandbox wave",
       `Wave ${countOf(payload.wave_index)+1} · ${countOf(payload.cleaned_count)} workers · ${countOf(payload.cleaned_ms)} ms cleanup`);
   });
 
   es.addEventListener("agent_done", (ev) => {
     const { payload } = JSON.parse(ev.data);
+    const member = fleet?.agents[payload.agent_index];
+    if (member) {
+      Object.assign(member, payload, {status:"done"});
+      snapshot();
+    }
     showProgress(payload.completed_count,payload.total_count);
     if (payload.infer_ms > 0) log("inference","Inference","Received agent responses",
       "Model output informs each team's game settings");
@@ -780,6 +828,10 @@ function streamRunEvents(runId, isMod, activity) {
 
   es.addEventListener("dept_done", (ev) => {
     const { payload } = JSON.parse(ev.data);
+    if (fleet) {
+      fleet.spec = payload.spec;
+      snapshot();
+    }
     showTeam(payload.dept_id);
     if (isMod) return;
     if (appState.activeRun) {
@@ -832,6 +884,8 @@ function streamRunEvents(runId, isMod, activity) {
     const { payload } = JSON.parse(ev.data);
     if (appState.eventSource !== es || !payload.run) return;
     const run = payload.run;
+    fleet = run;
+    snapshot();
     const tested = countOf(run.qa_total_count);
     const passed = countOf(run.qa_passed_count);
     const released = countOf(run.vms_cleaned), created = countOf(run.vms_spawned);

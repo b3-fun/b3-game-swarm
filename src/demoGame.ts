@@ -1,6 +1,7 @@
+import { demoRace } from "./spaceRace.ts";
 import type { FreeformGame } from "./freeform.ts";
 
-// Two offline examples also used for instant previews. The live generator has no
+// Offline examples also used for instant previews. The live generator has no
 // dependency on a list of genres. Never substitute a sample for an unknown request.
 const orbit = `
 const gradient=ctx.createLinearGradient(0,0,W,H);
@@ -106,6 +107,8 @@ return function(dt,input){
 }`;
 
 export function demoGame(prompt: string, previous = ""): FreeformGame | null {
+  const race = demoRace(prompt,previous);
+  if (race) return race;
   const stored = previous.match(/^\/\/ (orbit|pairs) (#[a-f0-9]{6}) (\d+)\n/);
   const key = stored?.[1] ?? (/\b(golf|putt|orbit club)\b/i.test(prompt) ? "orbit" : /\b(memory|pairs|matching cards)\b/i.test(prompt) ? "pairs" : null);
   if (!key || (previous && !stored)) return null;

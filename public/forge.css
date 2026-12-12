@@ -34,7 +34,7 @@ h2{font-size:14px;font-weight:650;letter-spacing:-.021em;margin:0}
 .foot{padding:8px 6px}
 .foot:empty{display:none}
 #examples{margin-top:34px}
-.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:14px}
 .cards button{text-align:left;min-width:0;border-radius:12px}
 .cards img{object-fit:cover;width:100%;aspect-ratio:1.7;display:block;border-radius:12px;border:1px solid var(--line);background:var(--paper);transition:transform 150ms ease-out}
 .cards strong{display:block;padding:10px 2px 2px;font-weight:650;letter-spacing:-.025em;font-size:15px}
@@ -143,3 +143,10 @@ h1{font-size:30px;margin-bottom:22px}
 .brand:hover,.turn summary:hover { color:var(--blue) }
 .cards button:enabled:active img { transform:scale(.98) }
 #send:enabled:active,.version:active,#suggestions button:active { transform:scale(.96) }
+
+@media(min-width:851px){
+ body:not(.active) main{width:min(888px,100% - 40px)}
+ body:not(.active) .conversation>form, body:not(.active) .conversation>.foot{max-width:756px;margin-inline:auto}
+ .cards button{align-self:start}
+}
+@media(max-width:480px){.cards button{min-height:62px}.cards{gap:10px}}

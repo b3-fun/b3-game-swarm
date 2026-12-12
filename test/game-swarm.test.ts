@@ -479,10 +479,10 @@ test("home offers an open prompt, the legacy studio, and free playable examples"
   try {
     assert.match(await (await app.request("/")).text(), /id="composer"/);
     assert.match(await (await app.request("/studio")).text(), /id="game-canvas"/);
-    for (const asset of ["forge.css","forge.js","runner.js","pairs.webp","sea.webp","orbit.webp"]) {
+    for (const asset of ["forge.css","forge.js","runner.js","pairs.webp","sea.webp","orbit.webp","race.webp"]) {
       assert.equal((await app.request("/" + asset)).status, 200);
     }
-    for (const name of ["orbit","pairs"]) {
+    for (const name of ["orbit","pairs","race"]) {
       const res = await app.request("/api/example/" + name);
       assert.equal(res.status, 200);
       assert.match((await res.json() as {code:string}).code, /return function\(dt,input\)/);

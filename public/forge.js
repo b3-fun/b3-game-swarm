@@ -11,6 +11,7 @@ const create = (tag, label, className = "") => {
   return node;
 };
 const prompts = {
+  race: "Make a two-player space ship race. Both of us on one screen.",
   orbit: "Build a space golf game. Bend the ball around a planet to reach the flag.",
   pairs: "Make a memory game with six pairs of illustrated flower cards.",
   sea: "Sail a pirate ship through tropical islands. Dodge rival ships and collect floating treasure chests.",
@@ -38,7 +39,7 @@ function updateForm() {
   $("idea").maxLength = current?.three ? 300 : $("engine").value === "swarm" ? 420 : 1600;
   $("note").textContent = $("engine").value === "swarm"
     ? current ? "Edit colors, speed, difficulty or weather." : "Pirate ship, drift race, Mars rover, fortress or submarine."
-    : offline ? "Offline preview · Try space golf, flower memory or a pirate ship." : "";
+    : offline ? "Offline preview · Try an example or a local space race." : "";
 }
 let activity;
 function activityPanel(open) {
@@ -159,7 +160,10 @@ function show(v) {
   $("hint").textContent = v.controls || "";
   for (const id of ["source","restart","save"]) $(id).hidden = !!v.three;
   $("suggestions").replaceChildren();
-  suggestions(v.three ? ["Make it faster", "Turn the sky orange"] : ["Make it harder", "Use a blue palette"], label => {
+  const edits = v.three ? ["Make it faster","Turn the sky orange"] :
+    v.probe === "race" ? [v.players===2 ? "Solo vs CPU" : "Local two player", "Make it faster", "Sunset sky", "Two laps"] :
+    ["Make it harder","Use a blue palette"];
+  suggestions(edits, label => {
     $("idea").value = label;
     $("idea").focus();
     updateForm();
@@ -232,27 +236,34 @@ function playtest(code, probe = true) {
 
 async function generate(prompt, previous) {
   const original = previous;
-  let failure;
+  let failure, previousIssue;
   for (let i = 0; i < 3; i++) {
     const result = await fetchGame("/api/create", {
       method:"POST", headers:{"content-type":"application/json",accept:"application/x-ndjson"},
-      body:JSON.stringify({prompt,previous,failure}),
+      body:JSON.stringify({prompt,previous,failure,players:current?.players}),
     });
-    if (result.mode !== "live") return result;
+    if (result.mode !== "live" && !result.probe) return result;
     progress("Playtesting…");
     activity.log("Player","Testing 100 frames",{detail:"Simulating taps, drags and keyboard input in an isolated browser worker."});
     try {
-      await playtest(result.code, result.probe);
-      activity.log("Player","Passed the browser playtest",{tone:"success"});
+      const report = await playtest(result.code, result.probe);
+      const measured = [report?.motion && "Motion before input",report?.response && "Scene reacted to input"].filter(Boolean);
+      activity.log("Player","Passed the browser playtest",{
+        tone:"success",detail:measured.join(" · ") || "Rendered the scene and checked 100 frames for errors.",
+      });
       if (i) result.steps.push({role:"Repair",summary:"Revised the draft after a player error."});
-      result.steps.push({role:"Player",summary:"Ran 100 frames with pointer and keyboard input in an isolated browser worker."});
+      result.steps.push({role:"Player",summary:["Checked 100 frames",...measured].join(" · ")});
       return result;
     } catch (error) {
       if (/browser|OffscreenCanvas|startup timed out/i.test(error.message)) throw error;
       const reason = error.message.slice(0,160);
-      activity.log("Player","Playtest stopped",{tone:"warning",detail:reason});
+      const issue = reason.split(" · Line ")[0];
+      const location = reason.match(/Line \d+:\d+ · Frame \d+/)?.[0];
+      const summary = /HUD clipped/.test(reason) ? "Score text outside the screen" :
+        /Blank|disappears/.test(reason) ? "Missing scene" : /still/.test(reason) ? "Missing motion" : "Game error";
+      activity.log("Player","Playtest stopped",{tone:"warning",detail:[summary,location].filter(Boolean).join(" · ")});
       if (i === 2) break;
-      if (failure && failure === reason) {
+      if (failure && previousIssue === issue) {
         // Retrying the same broken program tends to produce the same bug.
         // Preserve the user's prompt and last *working* version instead.
         previous = original;
@@ -262,6 +273,7 @@ async function generate(prompt, previous) {
       } else {
         previous = result.code;
         failure = reason || "Runtime error";
+        previousIssue = issue;
         progress("Fixing a playtest error…");
       }
     }
@@ -274,6 +286,7 @@ function openStudio() {
   $("stage").classList.add("three");
   const frame = document.createElement("iframe");
   frame.title = "3D studio";
+  frame.addEventListener("inspect-crew", () => activityPanel(false));
   frame.src = "/studio?embedded=1";
   frame.allowFullscreen = true;
   studio = frame;
@@ -341,8 +354,9 @@ async function submit(prompt, sample) {
       record(v);
     } else {
       const result = sample ? await fetchGame("/api/example/" + sample) : await generate(prompt, current?.code);
+      if (sample==="race") await playtest(result.code, result.probe);
       const version = (thread.versions.at(-1)?.version || 0) + 1;
-      const message = sample ? "Playable example. Try changing the rules or colors." :
+      const message = sample==="race" ? "Local 2P · Race a friend on this screen." : sample ? "Playable example. Try changing the rules or colors." :
         current ? "Updated from version " + current.version + "." : "Ready to play.";
       const v = {...result, prompt, version, message};
       activity?.end("Ready to play");

@@ -40,7 +40,7 @@ const STATIC_FILES: Record<string, { filePath: string; contentType: string; bina
   "/forge.js": { filePath: path.join(PUBLIC_DIR, "forge.js"), contentType: "text/javascript; charset=utf-8" },
   "/routing.js": { filePath: path.join(PUBLIC_DIR, "routing.js"), contentType: "text/javascript; charset=utf-8" },
   "/runner.js": { filePath: path.join(PUBLIC_DIR, "runner.js"), contentType: "text/javascript; charset=utf-8" },
-  ...Object.fromEntries(["sea", "orbit", "pairs"].map(name => [`/${name}.webp`, {
+  ...Object.fromEntries(["sea", "orbit", "pairs", "race"].map(name => [`/${name}.webp`, {
     filePath: path.join(PUBLIC_DIR, `${name}.webp`), contentType: "image/webp", binary: true,
   }])),
   "/b3iq-ui.css": { filePath: path.join(PUBLIC_DIR, "b3iq-ui.css"), contentType: "text/css; charset=utf-8" },
@@ -94,6 +94,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
   registerFreeform(app, config);
   app.get("/api/example/:name", (c) => {
     const name = c.req.param("name");
+    if (name === "race") return c.json(demoGame("Local two player space ship race"));
     if (name !== "pairs" && name !== "orbit") return c.notFound();
     return c.json(demoGame(name === "orbit" ? "Space golf" : "Flower memory"));
   });

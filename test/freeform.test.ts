@@ -397,3 +397,44 @@ test("initialization through Array.from remains safe with an inline factory", as
   assert.equal(calls.length,1);
   assert.match(game.code,/setupWorld\(\);\nreturn function/);
 });
+
+test("targeted edits preserve unchanged source and revalidate every patch", async t => {
+  const edit = (find:string,replace:string) => completion(JSON.stringify({
+    title:"Blue Orchard",controls:"Tap to eat",edits:[{find,replace}]
+  }));
+  const {post,calls} = setup(t, (_,n) => n===1 ? edit("ctx.fillStyle","ctx.strokeStyle") :
+    n===3 ? edit("input.tap","document.hidden") : edit("#2ace90","#68aaff"));
+  for(const prompt of ["change the snake to blue","use a blue palette"]){
+    const res = await post({prompt,previous:snake});
+    assert.equal(res.status,200);
+    assert.equal((await res.json() as FreeformGame).code,snake.replace("#2ace90","#68aaff"));
+  }
+  assert.equal(calls.length,4);
+  assert.match(calls[1].messages.at(-1)!.content,/exactly one/);
+});
+
+test("race configuration supports local multiplayer and a subsequent edit without a full rewrite", async t => {
+  const settings = {title:"Solar Dash",sky:"aurora",colors:["#66aaff","#44ffaa"],pace:270,gates:"1234543231",laps:2,players:2};
+  const {post,calls} = setup(t,()=>completion(JSON.stringify(settings)));
+  const first = await (await post({prompt:"local multiplayer space ship race"})).json() as FreeformGame;
+  assert.equal(first.players,2);
+  assert.equal(first.probe,"race");
+  assert.match(first.controls,/Local 2P/);
+  const edit = await (await post({prompt:"solo vs CPU",previous:first.code})).json() as FreeformGame;
+  assert.equal(edit.players,1);
+  assert.equal(edit.code,first.code.replace('"players":2','"players":1'));
+  assert.equal(calls.length,2);
+  assert.equal((await post({prompt:"online multiplayer space ship race"})).status,422);
+  assert.equal(calls.length,2);
+});
+
+test("custom simultaneous play asks for independent controls and repairs missing touch input", async t => {
+  const game = draft.replace("input.tap","input.pointers.some(p=>p.tap)||input.keys.KeyD||input.keys.ArrowLeft");
+  const {post,calls}=setup(t,(_,n)=>completion(n===1?draft:game));
+  const res = await post({prompt:"Make a two-player air hockey game"});
+  assert.equal(res.status,200);
+  assert.equal((await res.json() as FreeformGame).players,2);
+  assert.equal(calls.length,2);
+  assert.match(calls[0].messages[0].content,/Two simultaneous/);
+  assert.match(calls[1].messages.at(-1)!.content,/independent actors/);
+});

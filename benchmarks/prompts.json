@@ -1,0 +1,22 @@
+[
+  {"id":1,"intent":"Solo spaceship race","prompt":"Make me a space ship race. I want to weave around asteroids, fly through glowing boost rings and beat the computer."},
+  {"id":2,"from":1,"intent":"Switch opponent to a human","prompt":"Let two players race on the same screen instead. We have one keyboard but I'd love to use two fingers on my tablet too."},
+  {"id":3,"from":2,"intent":"Preserve both pilots and restyle the course","prompt":"Keep us both racing. Make it faster with two laps, a sunset sky and a pink ship for P2."},
+  {"id":4,"intent":"3D pirate voyage","prompt":"Make a pirate ship game. Sail between tropical islands, dodge rival ships and grab gold chests."},
+  {"id":5,"intent":"Fox runner","prompt":"Make a game where I'm a little orange fox in a snowy forest. I want to hop over logs and pick up blueberries. Space or tap to jump, please."},
+  {"id":6,"from":5,"intent":"Night scene without losing berries","prompt":"Give me a night sky with lots of stars and mountains in the distance. Slow it down a little for a beginner."},
+  {"id":7,"intent":"Timed food orders","prompt":"I run a tiny sushi counter. Show me each customer's order and let me tap the ingredients in sequence. How many can I serve in 60 seconds?"},
+  {"id":8,"intent":"Solvable rotation puzzle","prompt":"I want a little 5x5 garden puzzle. Tap the pipe tiles to rotate them and connect the water source to a wilting flower."},
+  {"id":9,"intent":"Rhythm by ear or sight","prompt":"Make four jellyfish light up in a sequence, then I have to tap them back in order. Add a beat each round and show my longest streak."},
+  {"id":10,"intent":"Aim and release physics","prompt":"Mini golf on the moon. Let me drag backwards to aim my shot. Bounce off the crater walls and try to sink it in three strokes."},
+  {"id":11,"intent":"Precision landing","prompt":"I'm trying to land a hot air balloon on a moving barge at sunrise. Hold to fire the burner, release to sink, and don't land too hard."},
+  {"id":12,"intent":"Logic and deduction","prompt":"Give me six tries to crack a four-color lock. After every guess show how many colors are in the right place and how many are misplaced."},
+  {"id":13,"intent":"Maze light mechanic","prompt":"I'm a lost firefly in a garden maze. I can only see a little circle around me. Let me explore with arrow keys and reach the moonlit pond."},
+  {"id":14,"intent":"Grid movement and growth","prompt":"Can you make a snake game? Eat red apples, grow longer and wrap around the edges. I lose if I hit my own tail."},
+  {"id":15,"from":14,"intent":"Preserve snake rules and add a timed bonus","prompt":"Keep the wrapping edges and red apples. Add a golden apple that appears every ten seconds and gives me five points."},
+  {"id":16,"intent":"Two independent mallets","prompt":"My roommate and I want local two-player air hockey. W and S on one side, arrow keys on the other, or drag a finger on each half. First to five wins."},
+  {"id":17,"intent":"Drag to reshape a constellation","prompt":"I'm untangling a constellation. Let me drag the stars until none of the connecting lines cross. Highlight crossed lines and celebrate when I solve it."},
+  {"id":18,"intent":"Jump between moving platforms","prompt":"A sleepy frog wants to get home. Let me jump from moving lily pad to lily pad until I reach the other bank. If I fall in, bring me back to shore."},
+  {"id":19,"intent":"Sorting with multiple destinations","prompt":"I work the night shift at a post office for ghosts. Drag each drifting envelope to the mailbox with the matching symbol before it floats away. Three misses ends my shift."},
+  {"id":20,"intent":"Turn based local strategy","prompt":"We want a two-player turn-based strategy game on a small hex grid. Take turns claiming adjacent islands. Whoever owns the most when the map fills wins."}
+]

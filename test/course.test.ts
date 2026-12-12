@@ -28,6 +28,7 @@ test("runner composition and edits preserve the requested game and pass the play
   assert.match(first,/^const spec = .*"scene":"snow".*"pickup":"berry"/);
   const next=await run("Night sky with stars, please. Make it easier.",first);
   assert.match(next,/"sky":"night"/);
+  assert.match(next,/"pickup":"berry"/);
   assert.match(next,/"speed":200/);
   assert.match(briefs[1],/Pine Valley/);
   const day=await run("Turn it into a bright daytime run with gold coins.",next);
@@ -35,6 +36,7 @@ test("runner composition and edits preserve the requested game and pass the play
   assert.match(day,/"pickup":"coin"/);
   assert.match(day,/"scene":"snow"/);
   assert.match(day,/"hero":"fox"/);
+  assert.match(day,/"speed":200/);
   assert.equal(briefs.length,3);
 });
 test("unsupported course mechanics and malformed design data leave the freeform route available",()=>{
