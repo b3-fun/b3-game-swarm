@@ -50,7 +50,13 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
             };
           }
         }
-        const step = new Function("ctx", "W", "H", source)(ctx, 960, 540);
+        // Helpers declared outside the frame sometimes read input or dt.
+        // Keep those bindings local to this game's isolated worker factory.
+        // Only the current frame's data is in scope, never the control port.
+        const makeGame = new Function("ctx","W","H","input","dt",
+          '"use strict"; const frame = (()=>{\n' + source +
+          '\n})(); return typeof frame === "function" ? (delta,keys)=>{dt=delta;input=keys;return frame(dt,input)} : null;');
+        const step = makeGame(ctx,960,540,{time:0,x:480,y:270,tap:false,down:false,keys:{}},0);
         if (typeof step !== "function") throw new Error("The game needs a frame function.");
         if (probe) {
           // Disposable playtest. The sandbox and parent watchdog are identical

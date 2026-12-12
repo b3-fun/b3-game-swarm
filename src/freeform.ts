@@ -99,6 +99,9 @@ function parseDraft(raw: string, diagnostic: Diagnostic): Draft | Issue {
   // Accept equivalent frame declarations, while retaining the same isolated
   // factory, static environment checks and compile-only validation.
   const source = advanceClock(unfence(code)
+    // Translate read-only dimension references to the supplied constants.
+    // Access to the surface itself remains unsupported.
+    .replace(/\bctx\.canvas\.(width|height)\b(?!\s*(?:[-+*/%]?=(?!=)|\+\+|--))/g, (_,d) => d === "width" ? "W" : "H")
     // Generated loops can accidentally shadow their supplied canvas with
     // a self-initializer, which would throw on the first frame.
     .replace(/((?:^|[;{])\s*)(?:const|let)\s+(ctx|W|H)\s*=\s*\2\s*;/gm, "$1")

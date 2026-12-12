@@ -307,3 +307,12 @@ test("drops an accidental self-initializer while retaining the supplied context"
   assert.equal(calls.length,1);
   assert.doesNotMatch((await res.json() as FreeformGame).code,/const ctx/);
 });
+
+test("accepts canvas size reads but not direct surface access", async t=>{
+  const good=draft.replace("0,0,W,H","0,0,ctx.canvas.width,ctx.canvas.height");
+  const {post,calls}=setup(t,(_,n)=>completion(n===1?good:draft.replace("elapsed += dt;","ctx.canvas.width = 9;")));
+  const game=await (await post({prompt:"draw fireflies"})).json() as FreeformGame;
+  assert.equal(game.code,snake);
+  assert.equal(calls.length,1);
+  assert.equal((await post({prompt:"update the size"})).status,502);
+});
