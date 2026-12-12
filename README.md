@@ -1,85 +1,99 @@
-# Game Forge Swarm (`b3-game-swarm`)
+<p align="center">
+  <img src="./assets/hero-banner.png" alt="Game Forge Swarm on B3IQ" width="880" />
+</p>
 
-**40 live AI agents build, 3D-sculpt, sound-score, and playtest a playable 60fps 3D WebGL game in ~5 seconds** on [B3IQ](https://b3iq.org) — live at **[game-swarm.b3iq.app](https://game-swarm.b3iq.app)**.
+<p align="center">
+  <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-game-swarm">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./assets/deploy-on-b3iq-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="./assets/deploy-on-b3iq-light.svg">
+      <img alt="Deploy on B3IQ" src="./assets/deploy-on-b3iq-dark.svg" height="38">
+    </picture>
+  </a>&nbsp;&nbsp;
+  <a href="https://game-swarm.b3iq.app">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./assets/try-live-demo-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="./assets/try-live-demo-light.svg">
+      <img alt="Try Live Demo" src="./assets/try-live-demo-dark.svg" height="38">
+    </picture>
+  </a>
+</p>
 
-One prompt boots a single warm Firecracker parent microVM (`egress: deny`), forks it across **4 pipelined copy-on-write waves (`4×10` = 41 real isolated Firecracker microVMs; or `6×10` = 61 VMs in 60-Agent AAA Mode)**, streams **40 concurrent co-located inferences (`b3os/default`, zero external API keys)** across 5 Game Studio Departments, runs **8 real 500-tick headless Python physics playtests** inside isolated `egress: deny` microVMs (`4,000` ticks, `0` crashes), progressively assembles the 3D Three.js world live over SSE, and destroys `41/41` VMs with zero leaks. Click any **Live Mod** chip to hot-patch the running 3D game in place across **17 Firecracker microVMs** without reloading — or export the live scene directly to **`.GLB`** or runnable **Blender 4.x Python (`blender_scene.py`)**.
+<p align="center">
+  <a href="https://game-swarm.b3iq.app"><b>Live App</b></a> &middot;
+  <a href="#live-walkthrough">Demo</a> &middot;
+  <a href="#architecture">Architecture</a> &middot;
+  <a href="#b3iq-vs-diy-stack">B3IQ vs. DIY</a> &middot;
+  <a href="#quickstart">Quickstart</a> &middot;
+  <a href="https://b3iq.org/platform/templates">All Templates</a>
+</p>
 
-<a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-game-swarm">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/deploy-on-b3iq-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/deploy-on-b3iq-light.svg">
-    <img alt="Deploy on B3IQ" src="./assets/deploy-on-b3iq-dark.svg" height="38">
-  </picture>
-</a>
+40 live AI studio agents across 41 real Firecracker microVMs (`60 AAA` mode uses 61 VMs) sculpt, sound-score, and playtest a 60fps Three.js 3D WebGL game in ~5 seconds for `$0.003`. Includes 8 isolated Python QA bots (4,000 physics ticks, 0 crashes), 16-agent Live Mod hot-patching in ~1.6s, and `.GLB` / Blender 4.x `.py` export.
+
+<p align="center">
+  <img src="./assets/preview.png" alt="Game Forge Swarm on B3IQ — 40 AI agents building a playable 60fps 3D WebGL game across 41 Firecracker microVMs" width="880" />
+</p>
+
+## Live Walkthrough
+
+<p align="center">
+  <img src="./assets/demo.gif" alt="Game Forge Swarm animated walkthrough on game-swarm.b3iq.app" width="880" />
+</p>
+
+<p align="center"><em>Progressive 3D assembly across 41 Firecracker VMs, 60fps gameplay, and 16-agent Live Mod morphing on game-swarm.b3iq.app.</em></p>
+
+## Architecture
+
+<p align="center">
+  <img src="./assets/architecture.png" alt="Game Forge Swarm B3IQ architecture" width="880" />
+</p>
+
+<p align="center"><em>4×10 pipelined COW waves keep peak concurrency ≤11 VMs while running 40 inferences and 8 isolated physics playtests.</em></p>
+
+## B3IQ vs. DIY Stack
+
+<p align="center">
+  <img src="./assets/stack-comparison.png" alt="B3IQ vs. DIY Stack — Game Forge Swarm" width="880" />
+</p>
+
+<p align="center"><em>Live measured timings on [`game-swarm.b3iq.app`](https://game-swarm.b3iq.app) vs estimated stitched cloud baselines. Full benchmark suite and raw JSON in [b3-fun/b3-platform-benchmarks](https://github.com/b3-fun/b3-platform-benchmarks).</em></p>
+
+<details>
+<summary><strong>View measured swarm vs. legacy cloud breakdown</strong></summary>
 
 <br/>
 
-![Game Forge Swarm on B3IQ — 40 AI agents building Neon Tokyo Cyber-Drift in 6.2 seconds across 41 Firecracker microVMs with live 60fps Three.js gameplay and B3IQ vs Legacy Neocloud speed race](./assets/preview.png)
-
-### Live Demo — Wireframe → Progressive 3D Assembly → 60fps Gameplay → 16-Agent Live Mod Morph
-
-![Game Forge Swarm live run — building Neon Tokyo Cyber-Drift across 41 Firecracker microVMs and hot-patching Sunset golden hour + 2x turbo speed in place](./assets/demo.gif)
-
----
-
-## B3IQ vs. Legacy Neocloud
-
-Measured live on [`https://game-swarm.b3iq.app`](https://game-swarm.b3iq.app) (40 Studio agents, 41 Firecracker microVMs via pipelined COW fork, co-located `b3os/default` FP8 inference, 8×500-tick headless QA simulations):
-
-| Metric | B3IQ Unified (`1 b3iq.yaml`) | Legacy Neocloud (CoreWeave + AWS + E2B + OpenRouter) | Advantage |
+| Workload | B3IQ Unified (`1 b3iq.yaml`) | Legacy Neocloud Est. (4 clouds · 4 keys) | Advantage |
 | :--- | :--- | :--- | :--- |
-| **40-agent playable 3D build** | **4.2 – 6.6 s** (live measured) | ~4m 20s est (`260 s`, cold containers + cross-cloud transfer) | **40× – 63× faster** |
-| **Cost per 40-agent 3D game** | **$0.0026 – $0.0030** (`~13.5k` tokens + 41 VMs) | ~$1.45 est | **480× – 550× cheaper** |
-| **16-agent Live Mod hot-patch** | **1.6 – 4.3 s** (`17/17` Firecracker VMs, `$0.0006 – $0.0010`) | ~1m 50s est (`$0.58`) | **25× – 68× faster** |
-| **Peak live VMs (org cap safe)** | **11 VMs peak** (`4×10` pipelined COW waves + instant teardown) | Separate pool + cleanup plumbing | Zero 429s · `0` leaked VMs |
-| **Automated QA Playtest** | **8/8 isolated `egress: deny` VMs** · `4,000` ticks · `0` crashes | Manual QA or slow external runners | Verified before playable |
-| **Vendors & API keys** | **1 platform · 0 external keys** | 4 vendors · 4 keys | Zero key wiring |
+| **40-agent playable 3D build** | **`4.2 – 6.6 s` · `$0.0029`** (`41/41` VMs cleaned) | ~4m 20s (`260 s`) · ~$1.45 | **40× – 63× faster · ~500× cheaper** |
+| **16-agent Live Mod hot-patch** | **`1.6 – 4.3 s` · `$0.0008`** (`17/17` VMs cleaned) | ~1m 50s · ~$0.58 | **25× – 68× faster** |
+| **Automated QA playtest** | **8/8 `egress: deny` VMs · 4,000 ticks · 0 crashes** | External runner setup | Verified before playable |
 
----
-
-## What happens on every build
-
-1. **5 Visual Game Studio Departments (`40 Studio` default | `60 AAA` mode):**
-   - **World & Terrain Architects (`8` / `12`):** Compiles biome terrain, 3-stop sky shader, fog, weather particles (`neon_rain`, `dust_storm`, `embers`, `bubbles`, `snow`), PBR lighting, and procedural skyline/arena landmarks.
-   - **3D Asset Sculptors (`10` / `16`):** Compiles composite multi-part PBR hero craft, 3 distinct enemy rigs, multi-ring boss model, collectibles, and cover obstacles verified inside isolated Firecracker microVMs.
-   - **Gameplay, Physics & AI (`8` / `12`):** Tunes movement speed, drift/steering feel, gravity, boost multiplier, weapon cooldowns, wave escalation, and boss trigger pacing.
-   - **Audio, Particles & VFX (`6` / `8`):** Synthesizes procedural **Web Audio API** soundtrack & SFX recipes (zero external MP3s) plus thruster trails, sparks, and HUD accents.
-   - **Automated QA Playtest Swarm (`8` / `12` in `egress: deny` VMs):** Runs a real **500-tick deterministic headless Python physics simulation** per player skill profile (`Casual Newcomer`, `Arcade Speedrunner`, `Aggressive Striker`, `Evasive Survivor`, `Boss Hunter`, `No-Boost Purist`, `Precision Collector`, `Chaos Stress-Tester`), proves `0` crashes / `0` NaN errors, and auto-calibrates final tuning.
-2. **4 Playable 60fps Three.js 3D Genres (100% locally served Three.js — zero CDN):**
-   - **Neon Tokyo Cyber-Drift** (*3D Arcade Drift Racer*)
-   - **Mars Rover Asteroid Siege** (*3D Arena Survivor / Twin-Stick Shooter*)
-   - **Skyline Citadel Defense** (*3D Tactical Turret Defense*)
-   - **Abyssal Sub Treasure Run** (*3D Bioluminescent Explorer & Chase*)
-   - Live **AI Autopilot** starts immediately on build completion; press `WASD` / Arrow Keys / `Space` or click the canvas for instant manual takeover.
-3. **Live Mod This Game (`16 Agents · 17 Firecracker VMs`):** Mutates sky, weather, gravity, speed, boss scale, swarm density, and synth BPM directly inside the running 3D WebGL viewport with zero reload.
-4. **3D Scene Export:** Download binary **`.GLB`** (via local Three.js `GLTFExporter`) or a self-contained runnable **Blender 4.x Python (`bpy`)** script (`GET /api/runs/:id/export/blender.py`).
-
----
+</details>
 
 ## Quickstart
 
 ```bash
-# Deploy directly to B3IQ (zero external API keys)
+# Deploy directly from GitHub on B3IQ (zero secrets required)
 npx b3iq deploy https://github.com/b3-fun/b3-game-swarm
 
-# Local verification (Node >= 22.18)
-npm install
-npm run typecheck
-npm test
-
-# Offline local preview with simulated microVM timings
+# Local tests & offline demo
+npm install && npm run typecheck && npm test
 DEMO_MODE=1 npm start   # http://localhost:8000
 ```
 
-## API & Evals
+<details>
+<summary><strong>Departments, 4 genres, Live Mod & API</strong></summary>
 
-- `GET /healthz` — readiness probe, SQLite status, active VM count (`0` at rest).
-- `GET /api/meta` — 4 presets, 3 live mod chips, and 5 studio departments.
-- `POST /api/runs` — launch a 40-agent (`41` VMs) or 60-agent (`61` VMs) build (`{ prompt, preset_id?, swarm_size? }`).
-- `GET /api/runs/:id/events` — live SSE stream (`parent_booted`, `wave_forked`, `agent_done`, `dept_done`, `wave_cleaned`, `mod_applied`, `run_done`).
-- `POST /api/runs/:id/mod` — hot-patch a running game across 16 agents / 17 Firecracker VMs (`{ mod_prompt }`).
-- `GET /api/runs/:id/export/blender.py` — download runnable Blender 4.x Python scene script.
-- `GET /api/runs/:id/spec.json` — inspect full compiled 3D game blueprint & telemetry.
-- `POST /api/eval` — CI eval endpoint wired to `evals/cases.jsonl` in `b3iq.yaml`.
+<br/>
 
-Apache-2.0 · Built on [B3IQ](https://b3iq.org)
+- **5 studio departments (40 Studio / 60 AAA):** World & Terrain (`8/12`), 3D Asset Sculptors (`10/16`), Gameplay & Physics (`8/12`), Procedural Web Audio & VFX (`6/8`), and Automated QA Playtest Bots (`8/12`, 500 ticks each inside `egress: deny` VMs).
+- **4 playable 3D genres (local Three.js, zero CDN):** Neon Tokyo Cyber-Drift, Mars Rover Asteroid Siege, Skyline Citadel Defense, Abyssal Sub Treasure Run — with AI Autopilot and instant `WASD`/Arrow/`Space` takeover.
+- **Live Mod & 3D export:** Hot-patch sky, weather, speed, gravity, and boss scale across 17 VMs (`POST /api/runs/:id/mod`) or export `.GLB` and runnable Blender `bpy` scripts (`GET /api/runs/:id/export/blender.py`).
+- **Endpoints:** `GET /healthz`, `GET /api/meta`, `POST /api/runs`, `GET /api/runs/:id/events` (SSE), `POST /api/runs/:id/mod`, `GET /api/runs/:id/spec.json`, `POST /api/eval`.
+
+</details>
+
+---
+
+Apache-2.0 · Built on [B3IQ](https://b3iq.org) · [Browse all templates](https://b3iq.org/platform/templates)
