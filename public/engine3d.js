@@ -792,7 +792,8 @@ export class GameForge3DEngine {
 
   #bindInputs() {
     this._onKeyDown = (e) => {
-      if (document.querySelector("dialog[open]") || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (e.defaultPrevented || document.querySelector("dialog[open]") ||
+          document.activeElement?.closest('input, textarea, [role="combobox"], [role="listbox"]')) return;
       if (e.code === "Space" && document.activeElement?.matches("button, summary")) return;
       const code = e.code;
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyW", "KeyA", "KeyS", "KeyD"].includes(code)) {

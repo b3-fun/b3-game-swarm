@@ -1,6 +1,8 @@
 import { preferStudio } from "./routing.js";
 import { mountGame, standaloneGame } from "./runner.js";
 
+B3UI.mount();
+
 const $ = id => document.getElementById(id);
 const create = (tag, label, className = "") => {
   const node = document.createElement(tag);
@@ -68,7 +70,7 @@ function progress(label = "") {
   updateForm();
 }
 function say(text, className = "") {
-  const el = create("div", text, "turn " + className);
+  const el = create("div", text, B3UI.cn("turn", className));
   $("messages").append(el);
   $("messages").scrollTop = $("messages").scrollHeight;
   return el;

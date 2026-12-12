@@ -13,6 +13,8 @@
   <link rel="icon" href="/favicon.svg">
   <link rel="stylesheet" href="/b3iq-ui.css">
   <link rel="stylesheet" href="/forge.css">
+  <link rel="stylesheet" href="/b3iq-controls.css" />
+  <script src="/b3iq-controls.js"></script>
   <script src="/b3iq-activity.js"></script>
   <script type="module" src="/forge.js"></script>
 </head>
@@ -32,11 +34,11 @@
     <div id="messages" aria-label="Conversation" aria-live="polite" role="log"></div>
     <div id="suggestions" hidden></div>
     <form id="composer">
-      <textarea autofocus id="idea" rows="3" maxlength="1600" aria-label="Game prompt" placeholder="Describe a game, its rules and how it should look…"></textarea>
+      <b3-textarea autofocus id="idea" rows="3" maxlength="1600" aria-label="Game prompt" placeholder="Describe a game, its rules and how it should look…"></b3-textarea>
       <div class="bar">
-        <label class="chooser"><svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
-          <select id="engine" aria-label="Game engine"><option value="auto">Auto</option><option value="canvas">Canvas</option><option value="swarm">3D swarm</option></select>
-        </label>
+        <div class="chooser"><svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+          <b3-select type="button" id="engine" aria-label="Game engine"><option value="auto">Auto</option><option value="canvas">Canvas</option><option value="swarm">3D swarm</option></b3-select>
+        </div>
         <div class="grow"></div>
         <button type="submit" aria-label="Send prompt" id="send" disabled><svg viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg></button>
       </div>

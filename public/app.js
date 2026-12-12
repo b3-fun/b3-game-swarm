@@ -11,6 +11,8 @@ function notifyForge(type, message = "") {
 import { GameAudioSynth } from "/audio.js";
 import { GameForge3DEngine } from "/engine3d.js";
 
+B3UI.mount();
+
 const $ = (id) => document.getElementById(id);
 
 const STUDIO_TEAMS = {
@@ -182,11 +184,10 @@ function renderModChips() {
 function renderHistorySelect() {
   const select = $("history-select");
   const saved = appState.runs.filter(r => r.kind !== "mod16" && r.status === "completed");
-  select.replaceChildren(new Option(saved.length ? "Saved builds" : "No saved builds", ""));
-  for (const run of saved) {
-    select.add(new Option(run.display_title, run.id));
-  }
-  select.value = appState.activeRun?.id || "";
+  B3UI.setOptions(select, [
+    { value: "", label: saved.length ? "Saved builds" : "No saved builds" },
+    ...saved.map(run => ({ value: String(run.id), label: run.display_title })),
+  ], appState.activeRun?.id || "");
 }
 
 function showExample(preset) {
@@ -297,11 +298,16 @@ function renderAgent(index, agents = crew, run = appState.activeRun) {
     const chip = /^#[a-f\d]{6}$/i.test(String(value)) ? `<i class="gf-swatch" style="background:${value}"></i>` : "";
     return `<div><dt>${escapeHtml(label)}</dt><dd>${chip}${escapeHtml(value)}</dd></div>`;
   };
+  const selector = $("agent-select");
+  // Status ticks should not rebuild the open menu or move keyboard focus.
+  if (displayedAgents?.length !== agents.length || agents.some((a,i) => a.role_title !== displayedAgents[i].role_title)) {
+    B3UI.setOptions(selector, agents.map((member,i) => ({
+      value: String(i), label: `${i + 1}. ${member.role_title}`,
+    })), String(index));
+  } else if (selector.value !== String(index)) {
+    selector.value = String(index);
+  }
   displayedAgents = agents;
-  $("agent-select").innerHTML = agents.map((member, i) =>
-    `<option value="${i}">${i + 1}. ${escapeHtml(member.role_title)}</option>`
-  ).join("");
-  $("agent-select").value = String(index);
   const status = agent.status ? agent.status[0].toUpperCase() + agent.status.slice(1) : "Ready";
   const team = STUDIO_TEAMS[agent.dept_id]?.name || agent.dept_name;
   const duration = (ms) => Number.isFinite(ms) ? `${Math.round(ms)} ms` : "—";

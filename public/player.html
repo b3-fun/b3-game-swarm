@@ -19,7 +19,12 @@ output{font-variant-numeric:tabular-nums;text-align:right}
 small{opacity:.8}
 nav{pointer-events:auto;display:flex;gap:3px;padding:4px}
 button{touch-action:none;background:none;color:inherit;font:inherit;font-weight:650;padding:0 14px;min-height:42px;border-radius:10px;border:0;cursor:pointer}
-button:hover,button:active{background:#ffffff29}
+button:hover:not(:disabled),button:active:not(:disabled){background:#ffffff29;filter:brightness(.91)}
+button:disabled{opacity:.5;cursor:not-allowed}
+@media(prefers-reduced-motion:no-preference){
+ button{transition:background-color 140ms ease,filter 140ms ease,scale 100ms ease}
+ button:active:not(:disabled){scale:.98}
+}
 button:focus-visible{outline:2px solid #63cdfb}
 #play,#special{color:#07111e;background:#fff}
 #pad{display:none}

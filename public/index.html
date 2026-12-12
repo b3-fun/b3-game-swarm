@@ -7,6 +7,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/b3iq-ui.css" />
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/b3iq-controls.css" />
     <script type="importmap">
       {
         "imports": {
@@ -50,11 +51,11 @@
             <span id="live-status-text">Connecting…</span>
           </span>
           <span class="b3-vdiv" aria-hidden="true"></span>
-          <label class="gf-history-wrap" aria-label="Switch saved game build">
-            <select id="history-select" class="gf-select">
+          <div class="gf-history-wrap">
+            <b3-select type="button" id="history-select" aria-label="Switch saved game build" class="gf-select">
               <option value="">Saved builds</option>
-            </select>
-          </label>
+            </b3-select>
+          </div>
           <button
             type="button"
             id="theme-toggle"
@@ -84,13 +85,12 @@
               <polyline points="2 17 12 22 22 17" />
               <polyline points="2 12 12 17 22 12" />
             </svg>
-            <input
+            <b3-input
               id="prompt-input" aria-label="Describe your game"
               type="text"
               maxlength="420"
               autocomplete="off"
-              placeholder="Try sailing, racing, space survival, tower defense or diving"
-            />
+              placeholder="Try sailing, racing, space survival, tower defense or diving"></b3-input>
           </div>
           <button type="submit" id="build-btn" class="b3-btn b3-btn-brand gf-build-cta">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -238,13 +238,12 @@
             </div>
 
             <form id="mod-form" class="gf-mod-row">
-              <input
+              <b3-input
                 id="mod-input" aria-label="Describe a change"
                 type="text"
                 maxlength="300"
                 autocomplete="off"
-                placeholder="Describe a change, like lower gravity or neon rain"
-              />
+                placeholder="Describe a change, like lower gravity or neon rain"></b3-input>
               <button type="submit" id="mod-btn" class="b3-btn b3-btn-brand" data-size="sm" disabled>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4" />
@@ -341,10 +340,11 @@
       </form>
       <div class="gf-agent-body">
         <label for="agent-select" class="b3-label">Crew member</label>
-        <select id="agent-select" class="gf-select"></select>
+        <b3-select type="button" id="agent-select" class="gf-select"></b3-select>
         <div id="agent-detail"></div>
       </div>
     </dialog>
+    <script src="/b3iq-controls.js"></script>
     <script src="/b3iq-activity.js"></script>
   <script type="module" src="/app.js"></script>
   </body>
