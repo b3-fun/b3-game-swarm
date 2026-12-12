@@ -50,7 +50,7 @@ Separate simulation from rendering. Before returning code, mentally trace these 
 2. Controls. Holding a key for a second must accumulate movement using dt. For mixed movement, keyboard takes priority. Only move to the pointer if it changed since last frame or is held. Remember its last position. Never overwrite keyboard motion with an idle pointer. Use the actual controls described in the header.
 3. Simulation. Advance state and resolve collisions before painting. Match hit areas to the visible objects. Keep moving objects reachable, give the player time to react, and remove resolved objects exactly once.
 4. Paint. Redraw the whole canvas every frame, including after a loss. First paint an opaque backdrop and all scenery, then interactive objects and player, then readable HUD and any end overlay. Never cover targets with scenery or draw during updates. Keep transforms and opacity local with ctx.save() and ctx.restore().
-Choose a coherent art direction fitting the prompt, with distinctive silhouettes, restrained colors, layered details and a focal point. Make active pieces stand out against quieter scenery. Draw directly with ctx inside 960x540. Keep text legible on mobile.
+Choose a coherent art direction fitting the prompt, with distinctive silhouettes, restrained colors, layered details and a focal point. Make active pieces stand out against quieter scenery. Draw directly with ctx inside 960x540. Keep text legible on mobile. Use double quotes for text containing apostrophes, for example ctx.fillText("Time's up!",480,270).
 Use bounded plain strict JavaScript, under 1600 tokens, with no omitted logic. No animation loop, imports, DOM, ctx.canvas, network, images, external assets, dynamic code or platform APIs.
 Use original characters and visuals. References can guide general style or mechanics. Do not reproduce a copyrighted game, protected assets, a recognizable copyrighted character, exact film scenes, or public figures. Decline disallowed or unrelated requests with the single word DECLINE.`;
 
@@ -103,6 +103,18 @@ function parseDraft(raw: string, diagnostic: Diagnostic): Draft | Issue {
     .replace(/\breturn\s+function\s+(?:frame|tick|draw|step)\s*\(\s*dt\s*,\s*input\s*\)\s*\{/, "return function(dt,input){")
     .replace(/\}\s*;?\s*\/\/[^\n]*$/, "};"));
   const issue = inspectBody(source, true, diagnostic);
+  if (issue === "syntax") {
+    // An unescaped apostrophe in a label, e.g. 'Time's up!', can persist
+    // through every revision. Only repair literal drawing arguments, with
+    // no escapes or expressions. Validate the entire program again.
+    const fixed = source.replace(
+      /\bctx\.(fillText|strokeText)\(\s*'((?:[^'\\\r\n]|(?<=\p{L})'(?=\p{L}))+)'(?=\s*,)/gu,
+      (match,method,label:string) => label.includes("'") ? "ctx."+method+"("+JSON.stringify(label) : match,
+    );
+    if (fixed !== source && !inspectBody(fixed,true)) {
+      return { title:title.trim(), controls:controls.trim(), code:fixed };
+    }
+  }
   return issue ?? { title: title.trim(), controls: controls.trim(), code: source };
 }
 

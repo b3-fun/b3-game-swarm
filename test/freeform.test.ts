@@ -290,3 +290,13 @@ test("an incomplete menu falls back to the original freeform brief",async t=>{
   assert.equal(calls.length,2);
   assert.equal(JSON.parse(calls[1].messages[1].content).prompt,prompt);
 });
+
+test("repairs apostrophes in quoted Canvas labels and rechecks the complete game",async t=>{
+  const bad = draft.replace("elapsed += dt;", "ctx.fillText('Time's Up!', 480, 250); elapsed += dt;");
+  const {post,calls} = setup(t,(_,n)=>completion(n===1?bad:bad.replace("elapsed += dt;","window.alert();")));
+  const res=await post({prompt:"Catch fireflies for 30 seconds"});
+  assert.equal(res.status,200);
+  assert.equal(calls.length,1);
+  assert.ok((await res.json() as FreeformGame).code.includes(`ctx.fillText("Time's Up!", 480, 250)`));
+  assert.equal((await post({prompt:"test another draft"})).status,502);
+});

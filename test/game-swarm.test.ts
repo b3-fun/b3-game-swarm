@@ -9,6 +9,7 @@ import { createApp } from "../src/app.ts";
 import { parseServerTiming } from "../src/b3iq.ts";
 import {
   STUDIO_WORKER_PY,
+  mergeDepartmentOutputs,
   applyPromptThemeHints,
   generateBlenderScript,
   getDefaultGameSpec,
@@ -492,4 +493,14 @@ test("home offers an open prompt, the legacy studio, and free playable examples"
     await orchestrator.shutdown();
     db.close();
   }
+});
+
+test("sand stays on the shore and blue ocean proposals are used",()=>{
+  const spec = getDefaultGameSpec("pirate_voyage");
+  const initial=spec.world.ground_primary;
+  const apply=(hex:string)=>mergeDepartmentOutputs(spec,"world",[{role_id:"surface",data:{ground_primary:hex}}],"Collect pirate gold");
+  apply("#fed667");
+  assert.equal(spec.world.ground_primary,initial);
+  apply("#127e96");
+  assert.equal(spec.world.ground_primary,"#127e96");
 });

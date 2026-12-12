@@ -955,7 +955,7 @@ export function buildAgentPrompt(params: {
       ? `LIVE_MOD_REQUEST: ${modPrompt!.slice(0, 220)} (CURRENT: title=${currentSpec.title}, weather=${currentSpec.world.weather}, gravity=${currentSpec.physics.gravity}, speed=${currentSpec.physics.player_speed}, boss_scale=${currentSpec.assets.boss.scale})`
       : `BASE_PALETTE: sky=${currentSpec.world.sky_horizon} grid=${currentSpec.world.grid_color} hero=${currentSpec.assets.hero.emissive_color}`,
     isMod ? "Return only fields the player asked to change. Omit all other fields." : "",
-    genre === "pirate_voyage" ? "Preserve the sailing vessel, tropical islands and ocean setting. No futuristic machinery." : "",
+    genre === "pirate_voyage" ? "Preserve tropical islands and a sailing vessel. ground_primary is the ocean, choose a rich marine blue or deep turquoise. Keep sand colors on land. No futuristic machinery." : "",
     `Return ONLY valid compact JSON matching: ${schemaByDept[role.dept_id]}`,
   ];
 
@@ -1175,7 +1175,14 @@ export function mergeDepartmentOutputs(
         }
       }
       if (role_id.includes("skyline") || role_id.includes("surface")) {
-        spec.world.ground_primary = sanitizeHex(data.ground_primary, spec.world.ground_primary);
+        const surface = sanitizeHex(data.ground_primary, spec.world.ground_primary);
+        // World agents also design the shoreline. A sandy terrain color
+        // applied to the entire ocean hides the route and gold chests.
+        const [r,g,b] = [1,3,5].map(i => Number.parseInt(surface.slice(i,i+2),16));
+        const ocean = b > r + 28 && g > r && r < 95 && b >= g * .8;
+        if (!spec.voyage || ocean || /\b(?:sea|ocean|water) (?:to |is )?(?:red|pink|purple|green|orange|gold)\b/i.test(prompt)) {
+          spec.world.ground_primary = surface;
+        }
         spec.world.grid_color = sanitizeHex(data.grid_color, spec.world.grid_color);
         spec.world.landmark_emissive = sanitizeHex(data.landmark_emissive, spec.world.landmark_emissive);
       }
