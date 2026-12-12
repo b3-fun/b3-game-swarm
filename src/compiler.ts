@@ -1016,7 +1016,7 @@ export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string, ba
       v.time_limit_s = Math.min(900, Math.max(3, seconds + (relative ? previousLimit : 0)));
     } else if (/\b(more time|longer timer|extend the timer)\b/.test(lower)) {
       v.time_limit_s = Math.min(900, (previousLimit || 45) + 15);
-    } else if (/\b(timed|countdown|timer|time limit|against the clock|before (?:the )?(?:time|clock|timer) runs? out|beat the clock)\b/.test(lower)) {
+    } else if (/\b(timed|countdown|timer|time limit|against (?:time|the clock)|(?:race|racing) to (?:collect|grab|gather|find|pick up)|before (?:the )?(?:time|clock|timer) runs? out|beat the clock)\b/.test(lower)) {
       v.time_limit_s = previousLimit || 60;
     }
     const goal = lower.match(/\b(\d{1,2}) (?:gold(?:en)? |treasure )?(?:coins?|chests?|gold|treasures?)\b|\b(?:goal|target) (?:of |to |is )?(\d{1,2})\b/);

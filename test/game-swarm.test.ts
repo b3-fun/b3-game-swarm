@@ -307,13 +307,15 @@ test("pirate prompts produce a surface sailing game, distinct from a submarine o
 
 const sailingBrief = "Make me a pirate ship game where I sail around little islands collecting gold before time runs out. Let me steer with the arrows.";
 
+const timedHunt = "I want to sail a pirate ship between islands and race to collect the gold.";
+
 test("automatic studio routing keeps the supported sailing brief and leaves other mechanics to Canvas", async () => {
   const { preferStudio } = await import(new URL("../public/routing.js", import.meta.url).href);
-  for (const prompt of [sailingBrief, "a pirate ship game", "Sail through islands collecting gold", "Sailing in a storm with a kraken"]) {
+  for (const prompt of [sailingBrief, timedHunt, "I’d love a sailing game racing against time", "a pirate ship game", "Sail through islands collecting gold", "Sailing in a storm with a kraken"]) {
     assert.equal(preferStudio(prompt), true, prompt);
     assert.equal(classifyPromptToGenre(prompt).genre, "pirate_voyage");
   }
-  for (const prompt of ["2-D pirate sailing", "a pirate ship puzzle", "top-down pirate game", "pirate ship with cannon battles", "space pirates", "a racing game", "pirate card game", "sailing simulator with docking and trading"]) {
+  for (const prompt of ["Race a pirate ship against other boats", "pirate racing game", "2-D pirate sailing", "a pirate ship puzzle", "top-down pirate game", "pirate ship with cannon battles", "space pirates", "a racing game", "pirate card game", "sailing simulator with docking and trading"]) {
     assert.equal(preferStudio(prompt), false, prompt);
   }
 });
@@ -321,6 +323,9 @@ test("automatic studio routing keeps the supported sailing brief and leaves othe
 test("timed sailing compiles the requested goal and successive edits preserve unrelated settings", async () => {
   const { db, orchestrator } = makeTestHarness();
   try {
+    const hunt = await orchestrator.launchBuild({ prompt: timedHunt, swarm_size: 40 }).completion;
+    assert.equal(hunt.spec.genre, "pirate_voyage");
+    assert.equal(hunt.spec.voyage?.time_limit_s, 60);
     const original = await orchestrator.launchBuild({ prompt: sailingBrief, swarm_size: 40 }).completion;
     assert.equal(original.spec.voyage?.time_limit_s, 60);
     assert.match(original.spec.controls_hint, /8 gold chests in 60s/);
