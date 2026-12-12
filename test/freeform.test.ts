@@ -300,3 +300,10 @@ test("repairs apostrophes in quoted Canvas labels and rechecks the complete game
   assert.ok((await res.json() as FreeformGame).code.includes(`ctx.fillText("Time's Up!", 480, 250)`));
   assert.equal((await post({prompt:"test another draft"})).status,502);
 });
+test("drops an accidental self-initializer while retaining the supplied context",async t=>{
+  const {post,calls}=setup(t,()=>completion(draft.replace("elapsed += dt;","const ctx = ctx; elapsed += dt;")));
+  const res=await post({prompt:"fireflies"});
+  assert.equal(res.status,200);
+  assert.equal(calls.length,1);
+  assert.doesNotMatch((await res.json() as FreeformGame).code,/const ctx/);
+});

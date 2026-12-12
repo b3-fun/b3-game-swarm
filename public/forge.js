@@ -229,6 +229,7 @@ function playtest(code) {
 }
 
 async function generate(prompt, previous) {
+  const original = previous;
   let failure;
   for (let i = 0; i < 3; i++) {
     const result = await fetchGame("/api/create", {
@@ -241,17 +242,26 @@ async function generate(prompt, previous) {
     try {
       await playtest(result.code);
       activity.log("Player","Passed the browser playtest",{tone:"success"});
-      if (failure) result.steps.push({role:"Repair",summary:"Revised the draft after a player error."});
+      if (i) result.steps.push({role:"Repair",summary:"Revised the draft after a player error."});
       result.steps.push({role:"Player",summary:"Ran 100 frames with pointer and keyboard input in an isolated browser worker."});
       return result;
     } catch (error) {
       if (/browser|OffscreenCanvas|startup timed out/i.test(error.message)) throw error;
       const reason = error.message.slice(0,160);
       activity.log("Player","Playtest stopped",{tone:"warning",detail:reason});
-      if (failure && (i === 2 || failure === reason)) break;
-      previous = result.code;
-      failure = error.message.slice(0,160) || "Runtime error";
-      progress("Fixing a playtest error…");
+      if (i === 2) break;
+      if (failure && failure === reason) {
+        // Retrying the same broken program tends to produce the same bug.
+        // Preserve the user's prompt and last *working* version instead.
+        previous = original;
+        failure = undefined;
+        activity.log("Workspace","Starting a fresh draft",{detail:"The same playtest failed twice. Kept the original request and discarded the broken draft."});
+        progress("Starting a fresh draft…");
+      } else {
+        previous = result.code;
+        failure = reason || "Runtime error";
+        progress("Fixing a playtest error…");
+      }
     }
   }
   throw new Error("The game stopped during playtesting. Open Activity for details or retry the build.");
@@ -296,7 +306,13 @@ async function runStudio(action, prompt) {
 async function submit(prompt, sample) {
   if (!prompt || busy) return;
   activate();
-  say(prompt, "me");
+  const prior = $("messages").lastElementChild;
+  if (prior?.classList.contains("error") && prior.previousElementSibling?.classList.contains("me")
+      && prior.previousElementSibling.textContent === prompt) {
+    prior.remove();
+  } else {
+    say(prompt, "me");
+  }
   $("idea").value = "";
   const pirate = preferStudio(prompt);
   const three = current?.three ?? (sample === "sea" || $("engine").value === "swarm" || ($("engine").value === "auto" && pirate));
@@ -336,7 +352,7 @@ async function submit(prompt, sample) {
       studio = null;
       $("mount").replaceChildren();
       $("stage").classList.remove("three");
-      if (three) $("engine").value = "canvas";
+      // Retry keeps the selected engine and the original prompt.
     }
     activity?.end("Build stopped",{tone:"error"});
     fail(error.message, prompt);
