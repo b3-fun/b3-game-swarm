@@ -1,27 +1,35 @@
+const embedded = !!window.frameElement && new URLSearchParams(location.search).has("embedded");
+if (embedded) document.body.classList.add("embedded");
+function notifyForge(type, message = "") {
+  if (!embedded) return;
+  const run = appState.activeRun;
+  window.frameElement?.dispatchEvent(new CustomEvent("forge-event", {
+    detail: { type, message, id: run?.id, title: run?.spec?.title, controls: run?.spec?.controls_hint },
+  }));
+}
+
 import { GameAudioSynth } from "/audio.js";
 import { GameForge3DEngine } from "/engine3d.js";
 
 const $ = (id) => document.getElementById(id);
 
-const DEPT_COLORS = {
-  world: "#2563eb",
-  assets: "#7c3aed",
-  physics: "#0891b2",
-  audio: "#d97706",
-  qa: "#10b981",
+const STUDIO_TEAMS = {
+  world: { name: "World design", task: "Terrain, lighting and sky", shape: "M2 19 9 6l4 7 3-5 6 11zM7 10h4" },
+  assets: { name: "3D assets", task: "Models and materials", shape: "M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10M8 5l9 5" },
+  physics: { name: "Gameplay", task: "Movement, physics and AI", shape: "M5 6h14l3 13h-4l-4-4h-4l-4 4H2zM6 11h4m-2-2v4m7-1h.1m2-2h.1" },
+  audio: { name: "Sound and effects", task: "Music, particles and effects", shape: "M3 10v4m4-8v12m5-16v20m5-14v8m4-6v4" },
+  qa: { name: "Playtesting", task: "Physics and stability checks", shape: "M20 12a8 8 0 1 1-8-8h4M9 11l4 4 9-10" },
 };
 
 const appState = {
   meta: null,
   runs: [],
   activeRun: null,
-  activePresetId: "neon-tokyo-drift",
+  activePresetId: "pirate-voyage",
   swarmSize: 40,
   isBuilding: false,
   isModding: false,
   eventSource: null,
-  raceInterval: null,
-  raceStartPerf: 0,
   agentStates: new Map(), // agent_index -> "queued" | "running" | "done"
   engine: null,
   audio: new GameAudioSynth(),
@@ -82,44 +90,42 @@ function setSwarmSize(size) {
   $("mode-60").classList.toggle("active", appState.swarmSize === 60);
   $("mode-60").setAttribute("aria-selected", String(appState.swarmSize === 60));
 
-  const vmTotal = appState.swarmSize + 1;
-  $("topbar-sub").textContent = `${appState.swarmSize} AI Agents · ${vmTotal} Firecracker VMs`;
-  $("build-btn-label").textContent = `Build 3D Game (${appState.swarmSize} Agents)`;
-  if (!appState.activeRun) {
-    $("depts-sub").textContent = `${appState.swarmSize} isolated Firecracker agents streaming over SSE`;
-    $("depts-progress-pill").textContent = `0 / ${appState.swarmSize}`;
-  }
+  $("topbar-sub").textContent = "3D studio";
+  const shown = appState.activeRun;
+  renderDepartments(shown?.swarm_size === appState.swarmSize ? shown : null);
 }
 
 function renderPresets() {
   const list = $("preset-list");
-  const presets = appState.meta?.presets || [];
+  const presets = [...(appState.meta?.presets || [])].sort((a,b) => Number(b.id === "pirate-voyage") - Number(a.id === "pirate-voyage"));
   list.innerHTML = presets
     .map(
       (p) => `
       <button type="button" class="gf-preset-btn ${p.id === appState.activePresetId ? "active" : ""}" data-preset-id="${escapeHtml(p.id)}">
-        <span class="gf-preset-dot" style="background:${escapeHtml(p.accent_hex)}"></span>
-        <span>${escapeHtml(p.label)}</span>
+        <span>${escapeHtml(p.short_label || p.label)}</span>
       </button>`,
     )
     .join("");
 
   list.querySelectorAll(".gf-preset-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (appState.isBuilding || appState.isModding) return;
       const id = btn.getAttribute("data-preset-id");
       const preset = presets.find((p) => p.id === id);
       if (!preset) return;
-      appState.activePresetId = id;
-      $("prompt-input").value = preset.prompt;
-      renderPresets();
-      void startBuild(preset.prompt, preset.id);
+      showExample(preset);
     });
   });
 }
 
 function renderModChips() {
   const wrap = $("mod-chips");
-  const chips = appState.meta?.mod_chips || [];
+  const chips = appState.activeRun?.spec?.voyage ? [
+    { label: "Red sails at sunset", prompt: "Red sails at sunset" },
+    { label: "Rough seas and a kraken", prompt: "Night storm, rough seas and a kraken" },
+    { label: "More treasure", prompt: "Double treasure" },
+    { label: "Calm voyage", prompt: "Sunny daylight, calm seas, no kraken and no rivals" },
+  ] : appState.meta?.mod_chips || [];
   wrap.innerHTML = chips
     .map(
       (c) => `
@@ -140,154 +146,266 @@ function renderModChips() {
 }
 
 function renderHistorySelect() {
-  const sel = $("history-select");
-  const buildRuns = appState.runs.filter((r) => r.kind !== "mod16");
-  if (buildRuns.length === 0) {
-    sel.innerHTML = `<option value="">No saved builds yet</option>`;
-    return;
+  const select = $("history-select");
+  const saved = appState.runs.filter(r => r.kind !== "mod16" && r.status === "completed");
+  select.replaceChildren(new Option(saved.length ? "Saved builds" : "No saved builds", ""));
+  for (const run of saved) {
+    select.add(new Option(run.display_title, run.id));
   }
-  sel.innerHTML = buildRuns
-    .map((r) => {
-      const sec = r.total_ms ? ` · ${(r.total_ms / 1000).toFixed(1)}s` : "";
-      const selected = appState.activeRun && appState.activeRun.id === r.id ? "selected" : "";
-      return `<option value="${escapeHtml(r.id)}" ${selected}>${escapeHtml(r.display_title)} (${r.swarm_size}a${sec})</option>`;
-    })
-    .join("");
+  select.value = appState.activeRun?.id || "";
+}
+
+function showExample(preset) {
+  if (!preset || !appState.meta.examples?.[preset.id]) return;
+  const spec = appState.meta.examples[preset.id];
+  closeEventSource();
+  appState.activeRun = null;
+  appState.activePresetId = preset.id;
+  if (!embedded) sessionStorage.removeItem("gf_last");
+  $("prompt-input").value = preset.prompt;
+  $("build-feedback").hidden = true;
+  renderPresets();
+  renderHistorySelect();
+  renderDepartments(null);
+  $("hud-title").textContent = spec.title;
+  $("hud-genre").textContent = spec.genre_label;
+  $("combo-label").textContent = spec.voyage ? "Chests" : "Combo";
+  $("special-btn").textContent = spec.voyage ? "Wind" : "Action";
+  $("wind-status").hidden = !spec.voyage;
+  $("hud-controls-hint").textContent = spec.controls_hint;
+  $("save-game").href = `/api/examples/${encodeURIComponent(preset.id)}/game.html`;
+  $("save-game").hidden = false;
+  $("sample-badge").hidden = false;
+  $("sample-tip").hidden = false;
+  $("proof-drawer").hidden = $("kpi-inline").hidden = true;
+  setPlayable(true);
+  $("mod-card").hidden = true;
+  appState.engine.enterBlueprintMode();
+  appState.engine.loadSpec(spec, "verified");
+  appState.engine.setAutopilot(true);
+  appState.audio.updateSpec(spec.audio);
+}
+
+let crew = [];
+let displayedAgents = [];
+
+let displayedRun = null;
+
+// Show the compiled settings related to an assignment separately from the worker's raw response.
+function roleSettings(agent, spec) {
+  if (agent.qa_result) {
+    const q = agent.qa_result;
+    return {Result: q.verdict, Score: q.score, "Ticks survived": `${q.survived_ticks} / ${q.ticks_simulated}`,
+      "Collision checks": q.collision_checks, Crashes: q.crash_count};
+  }
+  if (!spec || agent.status !== "done") return {};
+  const {world:w, assets:a, physics:p, audio:s, voyage:v} = spec;
+  const role = agent.role_id?.replace(/^mod_/, "");
+  const part = (obj, fields) => Object.fromEntries(fields.split(" ").filter(k=>obj?.[k]!=null).map(k=>{
+    const label = k.charAt(0).toUpperCase()+k.slice(1).replaceAll("_"," ");
+    const value = obj[k];
+    return [label, typeof value==="string" ? value.replaceAll("_"," ") : value];
+  }));
+  if (agent.dept_id==="world") {
+    const fields = {
+      sky_architect:"sky_top sky_horizon sky_bottom", skyline_sculptor:"landmark_color landmark_emissive landmark_density",
+      layout_planner:"track_curve elevation_amp", pbr_lighting:"ambient_intensity sun_color sun_intensity",
+      fog_weather:"weather fog_color fog_density", surface_shader:"ground_primary ground_secondary grid_color",
+      horizon_vista:"sky_horizon fog_density", ambient_glow:"ambient_color ambient_intensity",
+      camera_framing:"sky_horizon track_curve", micro_prop:"landmark_density landmark_color"
+    };
+    if (role==="hazard_planner") return v ? part(v,"swell rivals") : part(a.obstacle,"name shape scale");
+    if (role==="layout_planner" && v) return part(v,"swell treasure_spacing rivals");
+    return part(w,fields[role] || "biome_name ground_primary ground_secondary weather");
+  }
+  if (agent.dept_id==="assets") {
+    if (role?.startsWith("enemy_")) {
+      const index=["enemy_scout","enemy_heavy","enemy_swarm"].indexOf(role);
+      return part(a.enemies[index] || a.enemies[0],"name body_color scale speed_mult");
+    }
+    if (role?.startsWith("boss_")) return part(a.boss,"name scale armor_color core_color");
+    if (role==="relic_sculptor" || role==="beacon_artist") return part(a.collectible,"name value color");
+    if (role==="obstacle_sculptor") return part(a.obstacle,"name color scale");
+    if (role==="debris_artist") return part(s,"explosion_color particle_density");
+    if (v) return {Ship:a.hero.name, Hull:a.hero.body_color, Sails:a.hero.accent_color, Scale:a.hero.scale};
+    return part(a.hero,role==="hero_trim" ? "name accent_color emissive_color" : "name body_color accent_color scale");
+  }
+  if (agent.dept_id==="physics") {
+    if (role==="mission_architect") return {Game:spec.title,Controls:spec.controls_hint};
+    if (role==="combo_designer") return part(a.collectible,"name value");
+    if (role==="enemy_ai" && v) return part(v,"rivals swell");
+    const fields = {
+      movement_tuner:"player_speed boost_multiplier", steering_drift:"turn_rate player_speed",
+      gravity_feel:"gravity", weapon_balance:"fire_rate boost_multiplier", enemy_ai:"enemy_speed enemy_hp",
+      wave_director:"spawn_rate enemy_hp", boss_phases:"boss_hp boss_trigger_score",
+      hitbox_forgive:"shield_max shield_regen", juice_engineer:"boost_multiplier turn_rate",
+    };
+    return part(p,fields[role] || "turn_rate player_speed boost_multiplier");
+  }
+  if (agent.dept_id==="audio") {
+    const fields = {
+      bass_architect:"lead_wave bass_wave", sfx_weapons:"laser_hz", sfx_impacts:"pickup_hz explosion_decay",
+      particle_vfx:"trail_color spark_color explosion_color", hud_bloom:"hud_accent bloom_strength particle_density",
+      ambient_drone:"root_hz bass_wave", fanfare_artist:"scale pickup_hz"
+    };
+    return part(s,fields[role] || "bpm scale root_hz");
+  }
+  return {};
+}
+
+function renderAgent(index, agents = crew, run = appState.activeRun) {
+  displayedRun = run;
+  if (!agents.length) return;
+  const agent = agents[index];
+  if (!agent) return;
+  const title = agent.role_title || `Agent ${index + 1}`;
+  const kv = (label, value) => {
+    const chip = /^#[a-f\d]{6}$/i.test(String(value)) ? `<i class="gf-swatch" style="background:${value}"></i>` : "";
+    return `<div><dt>${escapeHtml(label)}</dt><dd>${chip}${escapeHtml(value)}</dd></div>`;
+  };
+  displayedAgents = agents;
+  $("agent-select").innerHTML = agents.map((member, i) =>
+    `<option value="${i}">${i + 1}. ${escapeHtml(member.role_title)}</option>`
+  ).join("");
+  $("agent-select").value = String(index);
+  const status = agent.status ? agent.status[0].toUpperCase() + agent.status.slice(1) : "Ready";
+  const team = STUDIO_TEAMS[agent.dept_id]?.name || agent.dept_name;
+  const duration = (ms) => Number.isFinite(ms) ? `${Math.round(ms)} ms` : "—";
+  const runtime = agent.sandbox_id
+    ? kv("VM", agent.sandbox_id) + kv("Inference", duration(agent.infer_ms)) + kv("Execution", duration(agent.exec_ms))
+    : "";
+  const result = agent.qa_result || agent.payload;
+  const isDemo = run?.mode === "demo" || (run?.mode == null && appState.meta?.demo_mode);
+  const settings = roleSettings(agent,run?.spec);
+  const task = appState.meta?.rosters?.[60]?.find(role=>role.role_title===agent.role_title.replace(/^Mod · /,""));
+  const summary = agent.error_message || (!isDemo && agent.output_summary) || agent.focus_hint || task?.focus_hint;
+  const caption = agent.qa_result ? "Playtest" : run?.mod_prompt ? "After this change" : "Current game settings";
+  $("agent-heading").textContent = run?.mod_prompt ? "Mod agent" : "Build agent";
+  $("agent-detail").innerHTML = `
+    <div class="gf-inspect-label"><strong>${escapeHtml(team)}</strong>
+      <span class="b3-pill" data-tone="${agent.status === "done" ? "success" : agent.status === "failed" ? "error" : "quiet"}">${isDemo ? "Demo · " : ""}${escapeHtml(status)}</span>
+    </div>
+    ${run?.mod_prompt ? `<p>“${escapeHtml(run.mod_prompt)}”</p>` : summary ? `<p>${escapeHtml(summary)}</p>` : ""}
+    ${run?.mod_prompt && run.spec.mod_history?.length ? `<p>${escapeHtml(run.spec.mod_history.at(-1).changes?.join(" · "))}</p>` : ""}
+    ${Object.keys(settings).length ? `<h3>${caption}</h3><dl>${Object.entries(settings).map(([key,value])=>kv(key,value)).join("")}</dl>` : ""}
+    ${result ? `<details><summary>${agent.qa_result ? "Playtest data" : "Agent output"}</summary><pre>${escapeHtml(JSON.stringify(result, null, 2))}</pre></details>` : ""}
+    <details><summary>Run details</summary><dl>${kv("Wave", agent.wave_index + 1)}${runtime}${agent.sha256 ? kv("Digest", agent.sha256) : ""}</dl></details>`;
+  if (!$("agent-dialog").open) $("agent-dialog").showModal();
 }
 
 function renderDepartments(run) {
-  const container = $("dept-list");
-  if (!run) {
-    const depts = appState.meta?.departments || [];
-    const counts = appState.swarmSize === 60 ? [12, 16, 12, 8, 12] : [8, 10, 8, 6, 8];
-    container.innerHTML = depts
-      .map(
-        (d, idx) => `
-        <div class="gf-dept-row" data-status="pending">
-          <div class="gf-dept-top">
-            <span class="gf-dept-name-wrap">
-              <span class="gf-dept-dot" style="background:${DEPT_COLORS[d.id] || "#2563eb"}"></span>
-              <span class="gf-dept-name">${escapeHtml(d.name)}</span>
-            </span>
-            <span class="gf-dept-metrics tabular-nums">0/${counts[idx]}</span>
-          </div>
-          <div class="gf-agent-dots">
-            ${Array.from({ length: counts[idx] }, () => `<span class="gf-agent-dot" data-state="queued"></span>`).join("")}
-          </div>
-          <div class="gf-dept-summary">${escapeHtml(d.description)}</div>
-        </div>`,
-      )
-      .join("");
-    return;
-  }
+  const size = run?.swarm_size ?? appState.swarmSize;
+  const counts = size === 60 ? [12, 16, 12, 8, 12] : [8, 10, 8, 6, 8];
+  const teams = run?.departments || appState.meta?.departments || [];
+  const planned = appState.meta?.rosters?.[size] || [];
+  const liveDialog = $("agent-dialog").open && displayedAgents === crew;
+  crew = run?.agents?.length ? run.agents : planned;
+  if (liveDialog) renderAgent(Number($("agent-select").value));
+  const progress = run?.completed_count ?? 0;
+  $("depts-progress-pill").textContent = `${progress} / ${size}`;
+  $("depts-progress-pill").dataset.tone = progress >= size ? "success" : run ? "brand" : "quiet";
+  $("depts-sub").textContent = run
+    ? (progress >= size ? "Build complete" : "Agents finished")
+    : (appState.activeRun ? `${size} agents for the next build` : `${size} agents ready`);
 
-  const depts = run.departments || [];
-  const totalAgents = run.swarm_size || 40;
-  const doneAgents = run.completed_count || 0;
-  $("depts-progress-pill").textContent = `${doneAgents} / ${totalAgents}`;
-  $("depts-progress-pill").setAttribute("data-tone", doneAgents >= totalAgents ? "success" : "brand");
-  $("depts-sub").textContent = `${totalAgents} agents across ${run.vms_spawned || totalAgents + 1} isolated Firecracker VMs`;
-
-  let cursor = 0;
-  container.innerHTML = depts
-    .map((d) => {
-      const startIdx = cursor;
-      cursor += d.target_count;
-      const dotsHtml = Array.from({ length: d.target_count }, (_, offset) => {
-        const idx = startIdx + offset;
-        const st =
-          d.status === "done"
-            ? "done"
-            : appState.agentStates.get(idx) || (offset < d.done_count ? "done" : "queued");
-        return `<span class="gf-agent-dot" data-state="${st}"></span>`;
-      }).join("");
-
-      const elapsedHtml = d.elapsed_ms
-        ? `<span class="gf-dept-elapsed">${fmtSec(d.elapsed_ms)}</span>`
-        : "";
-      const summaryText =
-        d.summary ||
-        (d.status === "running"
-          ? `Executing inside isolated Firecracker microVMs…`
-          : `Queued for pipelined COW fork wave`);
-
-      return `
-        <div class="gf-dept-row" data-status="${escapeHtml(d.status)}">
-          <div class="gf-dept-top">
-            <span class="gf-dept-name-wrap">
-              <span class="gf-dept-dot" style="background:${DEPT_COLORS[d.dept_id] || "#2563eb"}"></span>
-              <span class="gf-dept-name">${escapeHtml(d.name)}</span>
-            </span>
-            <span class="gf-dept-metrics tabular-nums">
-              ${elapsedHtml}
-              <span>${d.done_count}/${d.target_count}</span>
-            </span>
-          </div>
-          <div class="gf-agent-dots">${dotsHtml}</div>
-          <div class="gf-dept-summary" title="${escapeHtml(summaryText)}">${escapeHtml(summaryText)}</div>
-        </div>`;
-    })
-    .join("");
+  let offset = 0;
+  $("dept-list").innerHTML = teams.map((dept, index) => {
+    const team = STUDIO_TEAMS[dept.dept_id || dept.id];
+    const total = dept.target_count ?? counts[index];
+    const done = dept.done_count ?? 0;
+    const elapsed = dept.elapsed_ms ? `<span class="gf-dept-elapsed">${fmtSec(dept.elapsed_ms)}</span>` : "";
+    const start = offset;
+    const tracks = Array.from({ length: total }, (_, i) => {
+      const status = run && appState.agentStates.get(offset + i);
+      const activity = done === total ? "done" : status || (i < done ? "done" : "queued");
+      const label = crew[offset + i]?.role_title || `Agent ${offset + i + 1}`;
+      return `<button type="button" class="gf-agent-dot" data-state="${escapeHtml(activity)}"
+        data-agent-index="${offset + i}" title="${escapeHtml(label)}" aria-label="Inspect ${escapeHtml(label)}"></button>`;
+    });
+    offset += total;
+    return `<div class="gf-dept-row" data-status="${escapeHtml(dept.status || "pending")}">
+      <div class="gf-dept-top">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <path d="${team?.shape || ""}"/>
+        </svg>
+        <button type="button" class="gf-dept-name" data-agent-index="${start}" aria-haspopup="dialog">
+          ${escapeHtml(team?.name || dept.name)} <span aria-hidden="true">›</span>
+        </button>
+        ${elapsed}
+        <span class="gf-dept-metrics tabular-nums">${done} / ${total}</span>
+      </div>
+      <div class="gf-agent-dots">${tracks.join("")}</div>
+      <span class="gf-dept-summary">${escapeHtml(dept.summary || team?.task || dept.description)}</span>
+    </div>`;
+  }).join("");
 }
 
-function updateRaceCard(run, liveElapsedMs = null) {
-  const swarmSize = run?.swarm_size || appState.swarmSize;
-  const legacySec = run?.legacy_est_s || (swarmSize === 60 ? 380 : 260);
-  const legacyCost = run?.legacy_est_cost_usd || (swarmSize === 60 ? 2.15 : 1.45);
-  const b3Cost = run?.cost_usd > 0 ? run.cost_usd : swarmSize === 60 ? 0.011 : 0.008;
+function setPlayable(ready) {
+  for (const id of ["play-controls", "game-footer", "game-score"]) $(id).hidden = !ready;
+  $("mod-card").hidden = !ready;
+}
 
-  const isDone = run?.status === "completed";
-  const elapsedMs = isDone ? run.total_ms || 5000 : liveElapsedMs ?? 0;
-  const b3Sec = Math.max(0.1, elapsedMs / 1000);
+function setBuilding(building) {
+  appState.isBuilding = building;
+  for (const id of ["build-btn", "mode-40", "mode-60", "history-select"]) $(id).disabled = building;
+  $("build-btn-label").textContent = building ? "Building…" : "Build game";
+  if (building) {
+    setPlayable(false);
+    $("proof-drawer").open = false;
+  }
+}
 
-  const b3Pct = isDone
-    ? 100
-    : Math.min(96, Math.round(((run?.completed_count || 0) / Math.max(1, swarmSize)) * 100));
-  const legacyPct = isDone
-    ? Math.max(2, Math.min(8, Math.round((b3Sec / legacySec) * 100)))
-    : Math.max(1, Math.min(6, Math.round((b3Sec / legacySec) * 100)));
-  const legacyContainers = Math.max(1, Math.min(swarmSize - 1, Math.floor(b3Sec * 0.55) + 1));
-
-  $("race-b3-time").textContent = elapsedMs > 0 ? `${b3Sec.toFixed(1)}s` : "0.0s";
-  $("race-b3-bar").style.width = `${b3Pct}%`;
-  $("race-b3-cost").textContent = fmtCost(b3Cost);
-  $("race-b3-state").textContent = isDone
-    ? `PLAYABLE 60 FPS · ${run.vms_spawned} VMs · ${run.qa_passed_count}/${run.qa_total_count} QA passed · 1 platform`
-    : elapsedMs > 0
-      ? `Building ${run?.completed_count || 0}/${swarmSize} agents across Firecracker COW waves…`
-      : `Ready · ${swarmSize + 1} COW Firecracker VMs · 1 platform`;
-
-  $("race-legacy-time").textContent = `~${fmtMinSec(legacySec)} est`;
-  $("race-legacy-bar").style.width = `${legacyPct}%`;
-  $("race-legacy-cost").textContent = `$${legacyCost.toFixed(2)}`;
-  $("race-legacy-state").textContent =
-    elapsedMs > 0
-      ? `Provisioning container ${legacyContainers} of ${swarmSize}… Cross-cloud asset transfer · 4 vendors`
-      : `Cold container spins + cross-WAN GPU hops · 4 vendors`;
-
-  const speedMult = isDone ? Math.max(12, Math.round(legacySec / Math.max(0.5, b3Sec))) : 50;
-  const costMult = isDone ? Math.max(40, Math.round(legacyCost / Math.max(0.001, b3Cost))) : 180;
-  $("race-multiplier-pill").textContent = `${speedMult}× faster · ${costMult}× cheaper`;
+function showDurations(run) {
+  const measured = (run.departments || []).filter(d => Number.isFinite(d.elapsed_ms) && d.elapsed_ms > 0);
+  const max = Math.max(1, ...measured.map(d => d.elapsed_ms));
+  $("duration-heading").textContent = run.mode === "demo" || appState.meta?.demo_mode
+    ? "Example team timings" : "Time by team";
+  $("duration-total").textContent = run.total_ms ? `${fmtSec(run.total_ms)} elapsed` : "";
+  $("duration-chart").replaceChildren(...measured.map(team => {
+    const row = document.createElement("div");
+    const label = document.createElement("span");
+    label.textContent = STUDIO_TEAMS[team.dept_id]?.name || team.name;
+    const bar = document.createElement("span");
+    bar.className = "gf-time-track";
+    const fill = document.createElement("span");
+    fill.style.width = `${team.elapsed_ms / max * 100}%`;
+    bar.append(fill);
+    row.append(label, bar, document.createTextNode(fmtSec(team.elapsed_ms)));
+    return row;
+  }));
+  $("duration-chart").parentElement.hidden = !measured.length;
 }
 
 function updateTopKpis(run) {
   if (!run) return;
+  $("sample-badge").hidden = $("sample-tip").hidden = true;
+  showDurations(run);
   $("kpi-time").textContent = run.total_ms ? fmtSec(run.total_ms) : "…";
   $("kpi-vms").textContent = run.vms_spawned
     ? `${run.vms_cleaned}/${run.vms_spawned}`
     : `${run.swarm_size + 1}`;
-  $("kpi-cost").textContent = run.cost_usd > 0 ? fmtCost(run.cost_usd) : "~$0.008";
+  $("kpi-cost").textContent = run.cost_usd > 0 ? fmtCost(run.cost_usd) : "—";
+  $("kpi-cost").parentElement.hidden = !(run.cost_usd > 0) || appState.meta.demo_mode;
   $("kpi-qa").textContent = `${run.qa_passed_count}/${run.qa_total_count}`;
 
   const spec = run.spec;
   if (spec) {
+    $("combo-label").textContent = spec.voyage ? "Chests" : "Combo";
+    $("special-btn").textContent = spec.voyage ? "Wind" : "Action";
     $("hud-title").textContent = spec.title || run.display_title;
     $("hud-genre").textContent = spec.genre_label || run.genre;
+    $("wind-status").hidden = !spec.voyage;
+    $("mod-input").placeholder = spec.voyage ? "Try black sails or a storm at sea" : "Describe a change, like lower gravity or neon rain";
     $("hud-controls-hint").textContent =
       spec.controls_hint || "WASD / Arrows pilot · Space special action";
   }
 
   const ready = run.status === "completed";
+  setPlayable(ready);
+  $("proof-drawer").hidden = !ready;
+  $("kpi-inline").hidden = !ready;
+  $("save-game").hidden = !ready;
+  $("save-game").href = `/api/runs/${encodeURIComponent(run.id)}/export/game.html`;
   $("export-glb-btn").disabled = !ready;
   $("export-blender-link").setAttribute("aria-disabled", String(!ready));
   $("export-blender-link").href = ready ? `/api/runs/${encodeURIComponent(run.id)}/export/blender.py` : "#";
@@ -297,7 +415,7 @@ function updateTopKpis(run) {
   if (ready) {
     const qaTicks = run.spec?.qa?.total_ticks || run.qa_total_count * 500;
     $("hud-verified-text").textContent =
-      `${run.swarm_size}/${run.swarm_size} AGENTS DONE · ${run.qa_passed_count}/${run.qa_total_count} QA BOTS VERIFIED (${qaTicks.toLocaleString()} TICKS) · PLAYABLE`;
+      `${run.completed_count}/${run.swarm_size} agents · ${run.qa_passed_count}/${run.qa_total_count} playtests passed · ${qaTicks.toLocaleString()} ticks`;
     $("build-overlay").hidden = true;
   }
 
@@ -313,7 +431,7 @@ function renderInfrastructureProof(run) {
     run.vms_spawned > 0 && run.vms_cleaned === run.vms_spawned ? "success" : "brand",
   );
   $("proof-summary-meta").textContent =
-    `${run.mode.toUpperCase()} · ${run.execution_mode} · ${run.prompt_tokens.toLocaleString()} in / ${run.completion_tokens.toLocaleString()} out tokens · ${fmtCost(run.cost_usd)}`;
+    `${run.execution_mode} · ${run.prompt_tokens.toLocaleString()} input / ${run.completion_tokens.toLocaleString()} output tokens`;
 
   const wavesEl = $("proof-waves");
   const lines = [];
@@ -335,8 +453,12 @@ function renderInfrastructureProof(run) {
 
   const modsEl = $("proof-mods");
   const mods = run.spec?.mod_history || [];
+  $("inspect-mod").hidden = !mods.length;
+  $("mod-count").hidden = !!mods.length;
+  if (mods.length) $("inspect-mod").dataset.modId = mods.at(-1).mod_run_id;
+  else delete $("inspect-mod").dataset.modId;
   if (mods.length === 0) {
-    modsEl.innerHTML = "No live hot-patch mods applied yet. Try a 16-agent Live Mod chip above!";
+    modsEl.innerHTML = "No changes yet.";
   } else {
     modsEl.innerHTML = mods
       .slice()
@@ -345,7 +467,8 @@ function renderInfrastructureProof(run) {
         (m) => `
         <div class="gf-mod-log-item">
           <div><strong>${escapeHtml(m.prompt)}</strong> · <span class="mono">${fmtSec(m.duration_ms)} · ${m.vms_used} VMs</span></div>
-          <div>${escapeHtml(m.summary)}</div>
+          <div>${escapeHtml(m.changes?.join(" · ") || m.summary)}</div>
+          <button class="b3-btn b3-btn-raised" type="button" data-size="sm" data-mod-id="${escapeHtml(m.mod_run_id)}">Inspect agents</button>
         </div>`,
       )
       .join("");
@@ -374,23 +497,6 @@ function renderInfrastructureProof(run) {
   }
 }
 
-function stopRaceTimer() {
-  if (appState.raceInterval) {
-    clearInterval(appState.raceInterval);
-    appState.raceInterval = null;
-  }
-}
-
-function startRaceTimer() {
-  stopRaceTimer();
-  appState.raceStartPerf = performance.now();
-  appState.raceInterval = setInterval(() => {
-    if (!appState.activeRun) return;
-    const elapsed = performance.now() - appState.raceStartPerf;
-    updateRaceCard(appState.activeRun, elapsed);
-  }, 100);
-}
-
 function closeEventSource() {
   if (appState.eventSource) {
     appState.eventSource.close();
@@ -400,54 +506,49 @@ function closeEventSource() {
 
 function setLiveStatus(text, tone = "live") {
   $("live-status").setAttribute("data-tone", tone);
-  $("live-status-text").textContent = text;
+  const status = appState.meta?.demo_mode
+    ? text.replace(/^(Live|Demo) · /, "").replace("live Firecracker VMs", "VMs")
+    : text;
+  $("live-status-text").textContent = appState.meta?.demo_mode ? `Demo · ${status}` : status;
 }
 
 async function selectRun(runId) {
   closeEventSource();
-  stopRaceTimer();
   const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
   if (!res.ok) return;
   const { run } = await res.json();
+  if (!embedded) sessionStorage.setItem("gf_last", run.id);
   appState.activeRun = run;
+  setSwarmSize(run.swarm_size);
   appState.agentStates.clear();
   for (const agt of run.agents || []) {
     appState.agentStates.set(agt.agent_index, agt.status === "done" ? "done" : "queued");
   }
-  if (run.preset_id) {
-    appState.activePresetId = run.preset_id;
-    renderPresets();
-  }
+  appState.activePresetId = run.preset_id;
+  renderPresets();
   $("prompt-input").value = run.prompt || "";
   renderDepartments(run);
   updateTopKpis(run);
-  updateRaceCard(run);
   renderHistorySelect();
+  appState.engine.enterBlueprintMode();
   appState.engine.loadSpec(run.spec, run.status === "completed" ? "verified" : run.spec.assembly_stage);
   appState.audio.updateSpec(run.spec.audio);
 
   const latestMod = run.spec?.mod_history?.[run.spec.mod_history.length - 1];
   $("mod-status").textContent = latestMod
-    ? `Active patch: ${latestMod.summary} (${fmtSec(latestMod.duration_ms)} · ${latestMod.vms_used} VMs)`
-    : "Mutates the running 3D world in place — zero reload";
+    ? latestMod.summary
+    : "Changes apply while you play";
 }
 
 async function startBuild(prompt, presetId = null) {
-  if (appState.isBuilding) return;
+  if (appState.isBuilding || appState.isModding) return;
   closeEventSource();
-  appState.isBuilding = true;
-  appState.agentStates.clear();
+  $("build-feedback").hidden = true;
   $("build-btn").disabled = true;
-  $("mod-btn").disabled = true;
-  $("build-overlay").hidden = false;
-  $("overlay-title").textContent = `Booting ${appState.swarmSize + 1} Isolated Firecracker MicroVMs…`;
-  $("overlay-sub").textContent = `1 warm parent + ${appState.swarmSize / 10}×10 pipelined COW fork waves · b3os/default`;
-  $("overlay-bar").style.width = "10%";
-  $("hud-verified-text").textContent = `BUILDING · 0/${appState.swarmSize} AGENTS STREAMING…`;
-  setLiveStatus(`Building · ${appState.swarmSize} agents · Firecracker COW`, "warning");
-
-  appState.engine.enterBlueprintMode();
-
+  appState.isBuilding = true;
+  $("history-select").disabled = true;
+  $("mode-40").disabled = true;
+  $("mode-60").disabled = true;
   try {
     const res = await fetch("/api/runs", {
       method: "POST",
@@ -461,25 +562,40 @@ async function startBuild(prompt, presetId = null) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Failed to start build");
 
+    setBuilding(true);
+    appState.activePresetId = presetId;
+    renderPresets();
+    appState.agentStates.clear();
+    $("mod-btn").disabled = true;
+    $("build-overlay").hidden = false;
+    $("overlay-title").textContent = `Starting ${appState.swarmSize} agents`;
+    $("overlay-sub").textContent = `${appState.swarmSize / 10} waves · ${appState.swarmSize + 1} VMs`;
+    $("overlay-bar").style.width = "10%";
+    setLiveStatus(`Building · ${appState.swarmSize} agents`, "warning");
+    appState.engine.enterBlueprintMode();
+    $("mod-status").textContent = "Changes apply while you play";
+    $("mod-input").value = "";
     appState.activeRun = data.run;
     renderDepartments(data.run);
     updateTopKpis(data.run);
-    startRaceTimer();
     streamRunEvents(data.run.id, false);
   } catch (err) {
-    appState.isBuilding = false;
-    $("build-btn").disabled = false;
+    setBuilding(false);
     $("build-overlay").hidden = true;
-    setLiveStatus(`Error: ${err.message}`, "error");
+    notifyForge("error", err.message);
+    $("build-feedback").textContent = err.message;
+    $("build-feedback").hidden = false;
   }
 }
 
 async function startLiveMod(modPrompt) {
   if (!appState.activeRun || appState.isBuilding || appState.isModding) return;
   appState.isModding = true;
+  $("history-select").disabled = true;
+  $("build-btn").disabled = true;
   $("mod-btn").disabled = true;
-  $("mod-btn-label").textContent = "Patching (16 VMs)…";
-  $("mod-status").textContent = `Forking 17 Firecracker VMs for "${modPrompt}"…`;
+  $("mod-btn-label").textContent = "Applying…";
+  $("mod-status").textContent = "Starting 16 agents…";
   renderModChips();
   setLiveStatus("Live Mod · 16 agents · 17 Firecracker VMs", "warning");
 
@@ -494,9 +610,12 @@ async function startLiveMod(modPrompt) {
     streamRunEvents(data.run.id, true);
   } catch (err) {
     appState.isModding = false;
+    $("history-select").disabled = false;
+    $("build-btn").disabled = false;
     $("mod-btn").disabled = false;
-    $("mod-btn-label").textContent = "Hot-Patch Live";
-    $("mod-status").textContent = `Mod error: ${err.message}`;
+    $("mod-btn-label").textContent = "Apply";
+    notifyForge("error", err.message);
+    $("mod-status").textContent = err.message;
     renderModChips();
     setLiveStatus(`Live · b3os/default · 0 active VMs`, "live");
   }
@@ -510,7 +629,7 @@ function streamRunEvents(runId, isMod) {
   es.addEventListener("parent_booted", (ev) => {
     const { payload } = JSON.parse(ev.data);
     if (!isMod) {
-      $("overlay-title").textContent = `Parent Firecracker VM Warm (${Math.round(payload.boot_ms)}ms) · Forking Waves…`;
+      $("overlay-title").textContent = `Starting the crew · ${Math.round(payload.boot_ms)} ms`;
       $("overlay-bar").style.width = "22%";
     }
     setLiveStatus(`Active · ${payload.active_vms} Firecracker VMs`, "warning");
@@ -533,6 +652,8 @@ function streamRunEvents(runId, isMod) {
     const { payload } = JSON.parse(ev.data);
     if (!isMod && appState.activeRun) {
       appState.agentStates.set(payload.agent_index, "done");
+      const agent = appState.activeRun.agents?.[payload.agent_index];
+      if (agent) Object.assign(agent, payload, { status: "done" });
       appState.activeRun.completed_count = payload.completed_count;
       const dept = appState.activeRun.departments.find((d) => d.dept_id === payload.dept_id);
       if (dept) {
@@ -543,7 +664,7 @@ function streamRunEvents(runId, isMod) {
       $("hud-verified-text").textContent =
         `BUILDING · ${payload.completed_count}/${payload.total_count} AGENTS VERIFIED…`;
     } else if (isMod) {
-      $("mod-status").textContent = `Patching live world: ${payload.completed_count}/${payload.total_count} agents verified…`;
+      $("mod-status").textContent = `${payload.completed_count}/${payload.total_count} agents finished`;
     }
   });
 
@@ -559,63 +680,73 @@ function streamRunEvents(runId, isMod) {
 
     // REAL-TIME PROGRESSIVE 3D ASSEMBLY IN WEBGL!
     if (payload.dept_id === "world") {
-      $("overlay-title").textContent = "World & Terrain Rising into 3D Scene…";
+      $("overlay-title").textContent = "Creating the world…";
       $("overlay-bar").style.width = "48%";
       appState.engine.loadSpec(payload.spec, "world");
     } else if (payload.dept_id === "assets") {
-      $("overlay-title").textContent = "3D Hero Craft, Enemies & Boss Materializing…";
+      $("overlay-title").textContent = "Building characters…";
       $("overlay-bar").style.width = "72%";
       appState.engine.loadSpec(payload.spec, "assets");
     } else if (payload.dept_id === "audio") {
       $("build-overlay").hidden = true;
       appState.engine.loadSpec(payload.spec, "live");
       appState.audio.updateSpec(payload.spec.audio);
-      $("hud-verified-text").textContent = "PLAYABLE AT 60 FPS · 8 QA BOTS SIMULATING 4,000 TICKS…";
+      setPlayable(true);
+      $("hud-verified-text").textContent = "Playtesting…";
     } else if (payload.dept_id === "qa") {
       appState.engine.loadSpec(payload.spec, "verified");
     }
   });
 
-  es.addEventListener("mod_applied", (ev) => {
-    const { payload } = JSON.parse(ev.data);
+  let applied = false;
+  function showPatch(payload) {
+    if (applied || !payload.spec || !payload.mod_entry) return;
+    applied = true;
     if (appState.activeRun) {
       appState.activeRun.spec = payload.spec;
     }
     appState.engine.applyLiveMod(payload.spec);
     appState.audio.updateSpec(payload.spec.audio);
     appState.audio.playModMorph();
-    $("mod-status").textContent =
-      `Live patched in ${fmtSec(payload.mod_entry.duration_ms)} (${payload.mod_entry.vms_used} VMs): ${payload.mod_entry.summary}`;
-  });
+    if (matchMedia("(max-width:700px)").matches) {
+      $("mod-input").blur();
+      document.querySelector(".gf-viewport-card").scrollIntoView({block: "start"});
+    }
+    $("mod-status").textContent = payload.mod_entry.summary;
+    $("mod-input").value = "";
+    updateTopKpis(appState.activeRun);
+  }
 
+  es.addEventListener("mod_applied", (ev) => showPatch(JSON.parse(ev.data).payload));
   es.addEventListener("run_done", async (ev) => {
     const { payload } = JSON.parse(ev.data);
     closeEventSource();
 
     if (isMod) {
+      // A late or reconnected event stream can deliver only the completed snapshot.
+      // Apply it once and keep the parent build selected for the next request.
+      const spec = payload.run?.spec;
+      showPatch({spec, mod_entry: spec?.mod_history?.find(m => m.mod_run_id === runId)});
       appState.isModding = false;
-      $("mod-btn").disabled = false;
-      $("mod-btn-label").textContent = "Hot-Patch Live";
+      $("history-select").disabled = false;
+      $("build-btn").disabled = false;
+      $("mod-btn-label").textContent = "Apply";
       if (appState.activeRun) {
-        // Refresh parent run to show updated mod_history cleanly
-        const refreshed = await fetch(`/api/runs/${encodeURIComponent(appState.activeRun.id)}`);
-        if (refreshed.ok) {
-          const j = await refreshed.json();
-          appState.activeRun = j.run;
-          updateTopKpis(j.run);
-        }
+        appState.activeRun.genre = appState.activeRun.spec.genre;
+        appState.activeRun.display_title = appState.activeRun.spec.title;
+        updateTopKpis(appState.activeRun);
       }
-      renderModChips();
+      notifyForge("edited", appState.activeRun?.spec?.mod_history?.at(-1)?.summary);
+      void refreshRunsList().catch(() => {});
       setLiveStatus(`Live · ${appState.meta?.model || "b3os/default"} · 0 active VMs`, "live");
       return;
     }
 
-    stopRaceTimer();
-    appState.isBuilding = false;
-    $("build-btn").disabled = false;
+    setBuilding(false);
     $("build-overlay").hidden = true;
 
     const finalRun = payload.run;
+    if (!embedded) sessionStorage.setItem("gf_last", finalRun.id);
     appState.activeRun = finalRun;
     appState.agentStates.clear();
     for (const a of finalRun.agents || []) {
@@ -623,25 +754,29 @@ function streamRunEvents(runId, isMod) {
     }
     renderDepartments(finalRun);
     updateTopKpis(finalRun);
-    updateRaceCard(finalRun);
     appState.engine.loadSpec(finalRun.spec, "verified");
     appState.audio.updateSpec(finalRun.spec.audio);
     setLiveStatus(`Live · ${finalRun.model} · ${payload.active_vms ?? 0} active VMs`, "live");
 
-    await refreshRunsList();
+    notifyForge("built");
+    await refreshRunsList().catch(() => {});
   });
 
   es.addEventListener("run_error", (ev) => {
     const { payload } = JSON.parse(ev.data);
     closeEventSource();
-    stopRaceTimer();
-    appState.isBuilding = false;
+    setBuilding(false);
     appState.isModding = false;
+    $("history-select").disabled = false;
     $("build-btn").disabled = false;
     $("mod-btn").disabled = !appState.activeRun;
-    $("mod-btn-label").textContent = "Hot-Patch Live";
+    $("mod-btn-label").textContent = "Apply";
     $("build-overlay").hidden = true;
-    setLiveStatus(`Error: ${payload.error || "Run failed"}`, "error");
+    const feedback = isMod ? $("mod-status") : $("build-feedback");
+    feedback.textContent = payload.error || "Run failed";
+    notifyForge("error", feedback.textContent);
+    feedback.hidden = false;
+    setLiveStatus("Run failed", "error");
     renderModChips();
   });
 }
@@ -660,8 +795,12 @@ async function boot() {
   appState.engine = new GameForge3DEngine($("game-canvas"), {
     onHudUpdate: (st) => {
       $("hud-score").textContent = st.score.toLocaleString();
-      $("hud-combo").textContent = `×${st.combo}`;
+      $("hud-combo").textContent = st.treasure == null ? `×${st.combo}` : `${st.treasure}/8`;
       $("hud-wave").textContent = String(st.wave);
+      if (st.treasure != null) {
+        const wind = st.boostTimer > 0 ? "Full sail" : st.actionCooldown > 0 ? `Wind in ${Math.ceil(st.actionCooldown)}s` : "Wind ready";
+        $("wind-status").textContent = `${Math.round(st.speedKmh / 1.852)} kn · ${wind}`;
+      }
       const pct = Math.max(0, Math.min(100, Math.round((st.shield / Math.max(1, st.shieldMax)) * 100)));
       $("hud-shield-fill").style.width = `${pct}%`;
 
@@ -674,8 +813,8 @@ async function boot() {
       }
     },
     onAutopilotChange: (enabled) => {
-      $("autopilot-btn").classList.toggle("active", enabled);
-      $("autopilot-label").textContent = enabled ? "AI Autopilot" : "Manual WASD";
+      $("autopilot-label").textContent = enabled ? "Play" : "Autopilot";
+      $("control-status").textContent = enabled ? "Autopilot" : "Playing";
     },
     onSfx: (kind) => {
       if (kind === "laser") appState.audio.playLaser();
@@ -685,9 +824,52 @@ async function boot() {
     },
   });
 
+  // Touch controls use the same input state as the keyboard. Capturing the pointer
+  // ensures that lifting a finger outside a button stops the movement.
+  for (const button of document.querySelectorAll(".gf-touch-pad [data-key]")) {
+    const key = button.dataset.key;
+    button.addEventListener("pointerdown", (event) => {
+      button.setPointerCapture(event.pointerId);
+      appState.engine.setAutopilot(false);
+      appState.engine.keys.add(key);
+    });
+    button.addEventListener("lostpointercapture", () => appState.engine.keys.delete(key));
+  }
+  $("special-btn").addEventListener("click", () => {
+    appState.engine.setAutopilot(false);
+    appState.engine.triggerSpecialAction();
+  });
+
+  // The same inspector handles the live roster, saved builds and each mod swarm.
+  $("dept-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-agent-index]");
+    if (button) renderAgent(Number(button.dataset.agentIndex));
+  });
+  $("agent-select").addEventListener("change", (event) => renderAgent(Number(event.target.value), displayedAgents, displayedRun));
+  document.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-mod-id]");
+    if (!button) return;
+    try {
+      const response = await fetch(`/api/runs/${encodeURIComponent(button.dataset.modId)}`);
+      if (!response.ok) throw new Error("Mod run unavailable");
+      const mod = (await response.json()).run;
+      renderAgent(0, mod.agents, mod);
+    } catch {
+      button.textContent = "Run unavailable";
+    }
+  });
+
   // Wire controls
   $("mode-40").addEventListener("click", () => setSwarmSize(40));
   $("mode-60").addEventListener("click", () => setSwarmSize(60));
+
+  $("prompt-input").addEventListener("input", () => {
+    $("build-feedback").hidden = true;
+    if (appState.activePresetId) {
+      appState.activePresetId = null;
+      renderPresets();
+    }
+  });
 
   $("build-form").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -707,23 +889,29 @@ async function boot() {
   $("history-select").addEventListener("change", (e) => {
     const id = e.target.value;
     if (id) void selectRun(id);
+    else showExample(appState.meta.presets.find(p => p.id === "pirate-voyage"));
   });
 
   $("autopilot-btn").addEventListener("click", () => {
     appState.engine.setAutopilot(!appState.engine.autopilot);
+    if (!appState.engine.autopilot) {
+      $("game-canvas").focus({ preventScroll: true });
+      document.querySelector(".gf-viewport-card").scrollIntoView({ block: "nearest" });
+    }
   });
 
   $("sound-btn").addEventListener("click", () => {
     const on = appState.audio.setEnabled(!appState.audio.enabled);
     $("sound-btn").classList.toggle("active", on);
-    $("sound-label").textContent = on ? "Synth On" : "Sound Off";
+    $("sound-label").textContent = on ? "Sound on" : "Sound off";
+    $("sound-btn").setAttribute("aria-pressed", String(on));
     $("sound-waves").hidden = !on;
     $("sound-mute-x").hidden = on;
   });
 
   $("camera-btn").addEventListener("click", () => {
     const mode = appState.engine.toggleCameraMode();
-    $("camera-label").textContent = mode === "chase" ? "Chase Cam" : "Tactical Cam";
+    $("camera-label").textContent = mode === "chase" ? "Chase" : "Tactical";
   });
 
   $("restart-btn").addEventListener("click", () => {
@@ -744,6 +932,7 @@ async function boot() {
   // Load metadata & persisted builds
   const [metaRes, runsRes] = await Promise.all([fetch("/api/meta"), fetch("/api/runs?limit=25")]);
   appState.meta = await metaRes.json();
+  document.body.classList.toggle("offline", Boolean(appState.meta.demo_mode));
   const runsData = await runsRes.json();
   appState.runs = runsData.runs || [];
 
@@ -754,18 +943,24 @@ async function boot() {
   renderModChips();
   renderHistorySelect();
 
-  // Auto-load the latest completed persisted build right away so visitors land on a live 60fps 3D game!
-  const latestCompleted = appState.runs.find((r) => r.kind !== "mod16" && r.status === "completed");
-  if (latestCompleted) {
-    await selectRun(latestCompleted.id);
-  } else {
-    renderDepartments(null);
-    updateRaceCard(null);
-    const defaultPreset = appState.meta.presets[0];
-    if (defaultPreset) {
-      $("prompt-input").value = defaultPreset.prompt;
-    }
+  // A new visitor should never land in somebody else's game.
+  const last = embedded ? null : sessionStorage.getItem("gf_last");
+  const previous = appState.runs.find(r => r.id === last && r.kind !== "mod16" && r.status === "completed");
+  if (previous) await selectRun(previous.id);
+  if (!appState.activeRun) showExample(appState.meta.presets.find(p => p.id === "pirate-voyage") || appState.meta.presets[0]);
+  if (embedded) {
+    window.frameElement.studio = { build: startBuild, edit: startLiveMod, load: async id => {
+      await selectRun(id);
+      if (appState.activeRun?.id !== id) throw new Error("This build is no longer available.");
+    }};
+    notifyForge("ready");
   }
 }
 
-void boot();
+void boot().catch(() => {
+  notifyForge("error", "The 3D studio needs WebGL 2. Try Canvas instead.");
+  $("build-feedback").textContent = "Studio unavailable. Check WebGL 2 support and reload the page.";
+  $("build-feedback").hidden = false;
+  $("build-btn").disabled = true;
+  setLiveStatus("Offline", "error");
+});

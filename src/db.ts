@@ -233,6 +233,7 @@ export class GameSwarmDB {
   updateRun(
     runId: string,
     patch: Partial<{
+      genre: GameGenre;
       display_title: string;
       execution_mode: ExecutionMode;
       fallback_reason: string | null;
@@ -267,6 +268,7 @@ export class GameSwarmDB {
       values.push(val);
     };
 
+    if (patch.genre !== undefined) mapField("genre", patch.genre);
     if (patch.display_title !== undefined) mapField("display_title", patch.display_title);
     if (patch.execution_mode !== undefined) mapField("execution_mode", patch.execution_mode);
     if (patch.fallback_reason !== undefined) mapField("fallback_reason", patch.fallback_reason);

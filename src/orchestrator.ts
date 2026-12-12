@@ -18,6 +18,7 @@ import type { GameSwarmDB } from "./db.ts";
 import {
   DEPARTMENTS,
   buildModRoster,
+  wantsSailing,
   buildStudioRoster,
   classifyPromptToGenre,
 } from "./roster.ts";
@@ -77,6 +78,8 @@ export interface LaunchBuildInput {
   preset_id?: string | null;
   swarm_size?: SwarmSize;
 }
+
+const NO_MOD_CHANGE = "No change applied. Try a different speed, weather or color, or choose a suggestion below.";
 
 export interface LaunchModInput {
   target_run_id: string;
@@ -254,7 +257,14 @@ export class GameSwarmOrchestrator {
     const runId = `mod_${crypto.randomBytes(6).toString("hex")}`;
     const now = new Date().toISOString();
     const roster = buildModRoster();
-    const clonedSpec: CompiledGameSpec = structuredClone(targetRun.spec);
+    const convertToSailing = wantsSailing(modPrompt) && targetRun.spec.genre !== "pirate_voyage";
+    const clonedSpec = convertToSailing ? getDefaultGameSpec("pirate_voyage") : structuredClone(targetRun.spec);
+    if (convertToSailing) clonedSpec.mod_history = targetRun.spec.mod_history;
+    if (this.#config.demoMode) {
+      const preview = structuredClone(clonedSpec);
+      applyPromptThemeHints(preview, modPrompt, clonedSpec);
+      if (diffModChanges(targetRun.spec, preview, modPrompt).length === 0) throw new Error(NO_MOD_CHANGE);
+    }
 
     const agents: AgentTaskRecord[] = roster.map((r) => ({
       id: `agt_${runId.slice(4)}_${String(r.agent_index).padStart(2, "0")}`,
@@ -288,7 +298,7 @@ export class GameSwarmOrchestrator {
       preset_id: targetRun.preset_id,
       prompt: targetRun.prompt,
       mod_prompt: modPrompt,
-      genre: targetRun.genre,
+      genre: clonedSpec.genre,
       display_title: `${targetRun.display_title} · Live Mod`,
       swarm_size: 16,
       mode: this.#config.demoMode ? "demo" : "live",
@@ -675,7 +685,8 @@ export class GameSwarmOrchestrator {
               run.spec,
               deptId,
               deptPayloads[deptId],
-              isMod && run.mod_prompt ? `${run.prompt} ${run.mod_prompt}` : run.prompt,
+              run.mod_prompt || run.prompt,
+              beforeModSpec ?? getDefaultGameSpec(run.genre),
             );
             if (deptId === "physics") {
               resolvePhysicsReady();
@@ -961,19 +972,24 @@ export class GameSwarmOrchestrator {
 
       // Record mod history & persist patched spec back onto the target parent game run
       if (isMod && beforeModSpec && modTargetRun && run.mod_prompt) {
-        const changes = diffModChanges(beforeModSpec, run.spec, run.mod_prompt);
+        const changes = diffModChanges(modTargetRun.spec, run.spec, run.mod_prompt);
+        if (changes.length === 0) throw new Error(NO_MOD_CHANGE);
         const modEntry = {
           mod_run_id: run.id,
           prompt: run.mod_prompt,
           applied_at: new Date().toISOString(),
           duration_ms: totalMs,
           vms_used: createdSandboxIds.length,
-          summary: changes.join(" · "),
+          // Keep the complete diff in history and emphasize gameplay changes in the HUD.
+          summary: [...changes].sort((a,b) => Number(b.startsWith("Speed ")) - Number(a.startsWith("Speed ")))
+            .slice(0, 4).join(" · ") + (changes.length > 4 ? ` · +${changes.length-4} more` : ""),
           changes,
         };
         run.spec.mod_history = [...(run.spec.mod_history ?? []), modEntry].slice(-12);
         this.#db.updateRun(modTargetRun.id, {
           spec: run.spec,
+          genre: run.spec.genre,
+          display_title: run.spec.title,
         });
         this.#emit(run.id, "mod_applied", {
           target_run_id: modTargetRun.id,

@@ -176,34 +176,14 @@ export class DemoB3IQClient implements B3IQClient {
     const userPrompt = params.messages.find((m) => m.role === "user")?.content ?? "";
     const deptMatch = /DEPT:(\w+)/.exec(userPrompt);
     const dept = deptMatch?.[1] ?? "world";
-    const isMod = userPrompt.includes("LIVE_MOD_REQUEST:");
+    const role = /ROLE:(.*?) DEPT:/.exec(userPrompt)?.[1] || "Specialist";
+    const genre = /GENRE:(\w+)/.exec(userPrompt)?.[1]?.replaceAll("_", " ") || "game";
 
     let content = "{}";
-    if (dept === "world") {
-      content = JSON.stringify({
-        biome: isMod ? "Mutated Hyper-Sector" : "Neo-Pulse Horizon",
-        weather: userPrompt.toLowerCase().includes("neon rain")
-          ? "neon_rain"
-          : userPrompt.toLowerCase().includes("lava")
-            ? "embers"
-            : "none",
-        note: "High-contrast PBR atmosphere compiled",
-      });
-    } else if (dept === "assets") {
-      content = JSON.stringify({
-        boss_scale: userPrompt.toLowerCase().includes("giant boss") ? 3.4 : 2.3,
-        note: "Composite PBR mesh rig verified",
-      });
-    } else if (dept === "physics") {
-      content = JSON.stringify({
-        gravity: userPrompt.toLowerCase().includes("low-gravity") ? 4.2 : 14.0,
-        note: "60fps arcade steering & AI curves tuned",
-      });
-    } else if (dept === "audio") {
-      content = JSON.stringify({
-        bpm: userPrompt.toLowerCase().includes("2x") ? 156 : 132,
-        note: "Procedural Web Audio synth & trails synced",
-      });
+    if (dept !== "qa") {
+      // Demo inference reports its assignment. Defaults come from the selected genre,
+      // and the same prompt compiler as live builds applies explicit overrides.
+      content = JSON.stringify({ note: `${role} · ${genre}` });
     } else {
       content = JSON.stringify({
         verdict: "pass",

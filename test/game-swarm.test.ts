@@ -1,3 +1,4 @@
+import { exportGame } from "../src/player.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -38,8 +39,8 @@ function makeTestHarness() {
   return { config, db, client, orchestrator, app };
 }
 
-test("all 4 genre presets and custom prompts compile cleanly", () => {
-  assert.equal(PRESETS.length, 4);
+test("all 5 genre presets and custom prompts compile cleanly", () => {
+  assert.equal(PRESETS.length, 5);
   for (const preset of PRESETS) {
     const classified = classifyPromptToGenre(preset.prompt, preset.id);
     assert.equal(classified.genre, preset.genre);
@@ -76,11 +77,11 @@ test("studio rosters match exact 40 Studio, 60 AAA, and 16 Live Mod counts & wav
   assert.deepEqual([...new Set(r16.map((r) => r.wave_index))], [0, 1]);
 });
 
-test("real Python STUDIO_WORKER_PY executes 500-tick QA simulation across all 4 genres with 0 crashes", () => {
+test("real Python STUDIO_WORKER_PY executes 500-tick QA simulation across all 5 genres with 0 crashes", () => {
   const tmpScript = path.join(os.tmpdir(), `studio_worker_test_${Date.now()}.py`);
   fs.writeFileSync(tmpScript, STUDIO_WORKER_PY, "utf8");
   try {
-    const genres: GameGenre[] = ["cyber_drift", "asteroid_siege", "citadel_defense", "abyssal_run"];
+    const genres: GameGenre[] = ["cyber_drift", "asteroid_siege", "citadel_defense", "abyssal_run", "pirate_voyage"];
     for (let i = 0; i < genres.length; i += 1) {
       const genre = genres[i];
       const spec = getDefaultGameSpec(genre);
@@ -252,6 +253,12 @@ test("HTTP routes serve local Three.js vendor files, Blender Python export, Serv
     const { run } = (await postRun.json()) as { run: { id: string } };
     await orchestrator.waitForRun(run.id);
 
+    const gameRes = await app.request(`/api/runs/${run.id}/export/game.html`);
+    assert.equal(gameRes.status, 200);
+    assert.match(gameRes.headers.get("Content-Disposition")!, /attachment; filename=".+\.html"/);
+    assert.match(await gameRes.text(), /type="importmap"/);
+    assert.equal((await app.request("/api/runs/missing/export/game.html")).status, 404);
+
     const blenderRes = await app.request(`/api/runs/${run.id}/export/blender.py`);
     assert.equal(blenderRes.status, 200);
     const blenderPy = await blenderRes.text();
@@ -279,6 +286,162 @@ test("HTTP routes serve local Three.js vendor files, Blender Python export, Serv
     const scriptDirect = generateBlenderScript(lavaSpec, "run_x");
     assert.ok(scriptDirect.includes("Principled BSDF"));
   } finally {
+    db.close();
+  }
+});
+
+test("pirate prompts produce a surface sailing game, distinct from a submarine or space game", () => {
+  for (const prompt of ["a pirate ship game", "Sailing through the islands", "pirates on a galleon"]) {
+    assert.equal(classifyPromptToGenre(prompt).genre, "pirate_voyage");
+  }
+  assert.equal(classifyPromptToGenre("a pirate ship game", PRESETS[0].id).genre, "pirate_voyage");
+  assert.equal(classifyPromptToGenre("Underwater pirate submarine").genre, "abyssal_run");
+  const spec = getDefaultGameSpec("pirate_voyage");
+  assert.equal(spec.assets.hero.shape, "sailing_ship");
+  assert.equal(spec.assets.collectible.shape, "chest");
+  assert.match(spec.controls_hint, /steer/);
+  assert.ok(spec.voyage);
+  assert.equal(spec.world.weather, "none");
+});
+
+test("a pirate build accepts successive targeted mods without resetting the previous changes", async () => {
+  const { db, client, orchestrator } = makeTestHarness();
+  try {
+    const original = await orchestrator.launchBuild({
+      prompt: "a pirate ship game",
+      swarm_size: 40,
+    }).completion;
+    assert.equal(original.status, "completed");
+    assert.equal(original.spec.genre, "pirate_voyage");
+    assert.equal(original.agents.length, 40);
+    assert.equal(original.spec.world.biome_name, "Emerald archipelago");
+    const change = async (mod_prompt: string) => {
+      const finished = await orchestrator.launchLiveMod({ target_run_id: original.id, mod_prompt }).completion;
+      assert.equal(finished.status, "completed");
+      assert.equal(finished.vms_spawned, finished.vms_cleaned);
+      assert.equal(client.liveSandboxCount, 0);
+      return db.getRun(original.id)!.spec;
+    };
+    const first = await change("Red sails, a night storm with more treasure, add a kraken");
+    assert.equal(first.world.weather, "neon_rain");
+    assert.equal(first.assets.hero.accent_color, "#ce272f");
+    assert.ok(first.voyage!.swell > original.spec.voyage!.swell);
+    assert.equal(first.voyage!.treasure_spacing, original.spec.voyage!.treasure_spacing / 2);
+    assert.equal(first.physics.boss_trigger_score, 100);
+
+    const second = await change("Sunny daylight, calm seas, no rivals, twice as fast");
+    assert.equal(second.assets.hero.accent_color, "#ce272f");
+    assert.equal(second.world.weather, "none");
+    assert.equal(second.physics.player_speed, 2 * original.spec.physics.player_speed);
+    assert.equal(second.voyage!.rivals, 0);
+    assert.equal(second.voyage!.kraken, false);
+    assert.equal(second.mod_history.length, 2);
+    assert.match(second.mod_history[1].summary, /Speed 14 -> 28/);
+    assert.ok(second.mod_history[1].changes.length > 5);
+    assert.equal(second.voyage!.treasure_spacing, first.voyage!.treasure_spacing);
+    const third = await change("Remove the kraken and turn the sails blue");
+    assert.equal(third.voyage?.kraken, false);
+    assert.equal(third.assets.hero.accent_color, "#205ac7");
+    assert.equal(third.physics.player_speed, second.physics.player_speed);
+    assert.equal(third.voyage?.treasure_spacing, second.voyage?.treasure_spacing);
+    const priorRuns = db.listRuns(50).length;
+    assert.throws(() => orchestrator.launchLiveMod({
+      target_run_id: original.id, mod_prompt: "make a dinner reservation",
+    }), /No change applied/);
+    assert.equal(db.listRuns(50).length, priorRuns);
+    assert.deepEqual(db.getRun(original.id)!.spec, third);
+  } finally {
+    db.close();
+  }
+});
+
+test("a mod can convert an existing submarine run into a playable sailing scene", async () => {
+  const { db, orchestrator } = makeTestHarness();
+  try {
+    const original = await orchestrator.launchBuild({ prompt: "Underwater submarine", swarm_size: 40 }).completion;
+    const mod = await orchestrator.launchLiveMod({
+      target_run_id: original.id,
+      mod_prompt: "Make this a pirate ship game with black sails",
+    }).completion;
+    assert.equal(mod.status, "completed");
+    const updated = db.getRun(original.id)!;
+    assert.equal(updated.genre, "pirate_voyage");
+    assert.equal(updated.spec.assets.hero.accent_color, "#172137");
+    assert.equal(updated.spec.assets.hero.shape, "sailing_ship");
+    assert.equal(updated.spec.mod_history[0].mod_run_id, mod.id);
+  } finally {
+    db.close();
+  }
+});
+
+test("unmatched prompts return a useful validation error without starting a swarm", async () => {
+  const { app, db } = makeTestHarness();
+  try {
+    for (const prompt of ["make a chess game", "a farming simulator", "neon sudoku", "draw a snowman"]) {
+      const response = await app.request("/api/runs", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      });
+      assert.equal(response.status, 422);
+      const body = await response.json() as { detail: string };
+      assert.match(body.detail, /pirate ship/);
+    }
+    assert.equal(db.listRuns(5).length, 0);
+  } finally {
+    db.close();
+  }
+});
+
+test("offline game embeds only the playable snapshot, including edited sails, with inert title text", () => {
+  const spec = getDefaultGameSpec("pirate_voyage");
+  spec.title = "</script><b>hello</b>$&";
+  spec.assets.hero.accent_color = "#e52632";
+  const file = exportGame(spec);
+  const raw = file.match(/id="game" type="application\/json">(.+?)<\/script>/)?.[1];
+  assert.ok(raw);
+  assert.ok(!raw.includes("<"));
+  const snapshot = JSON.parse(raw);
+  assert.equal(snapshot.title, spec.title);
+  assert.equal(snapshot.assets.hero.accent_color, "#e52632");
+  assert.ok(snapshot.voyage);
+  assert.equal(snapshot.mod_history, undefined);
+  assert.equal(snapshot.qa, undefined);
+  assert.ok(!file.includes("/api/"));
+});
+
+test("every studio preview is playable and downloadable without launching a build", async () => {
+  const { app, db, orchestrator } = makeTestHarness();
+  try {
+    const meta = await (await app.request("/api/meta")).json() as { examples: Record<string, {genre:string}> };
+    for (const preset of PRESETS) {
+      assert.equal(meta.examples[preset.id]?.genre, preset.genre);
+      assert.equal((await app.request(`/api/examples/${preset.id}/game.html`)).status, 200);
+    }
+    assert.equal((await app.request("/api/examples/unknown/game.html")).status, 404);
+    assert.equal(db.countRuns(), 0);
+  } finally {
+    await orchestrator.shutdown();
+    db.close();
+  }
+});
+
+test("home offers an open prompt, the legacy studio, and free playable examples", async () => {
+  const { app, db, orchestrator } = makeTestHarness();
+  try {
+    assert.match(await (await app.request("/")).text(), /id="composer"/);
+    assert.match(await (await app.request("/studio")).text(), /id="game-canvas"/);
+    for (const asset of ["forge.css","forge.js","runner.js","pairs.webp","sea.webp","orbit.webp"]) {
+      assert.equal((await app.request("/" + asset)).status, 200);
+    }
+    for (const name of ["orbit","pairs"]) {
+      const res = await app.request("/api/example/" + name);
+      assert.equal(res.status, 200);
+      assert.match((await res.json() as {code:string}).code, /return function\(dt,input\)/);
+    }
+    assert.equal((await app.request("/api/example/missing")).status, 404);
+    assert.equal(db.countRuns(), 0);
+  } finally {
+    await orchestrator.shutdown();
     db.close();
   }
 });

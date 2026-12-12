@@ -1,20 +1,69 @@
 import * as THREE from "three";
-import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+import { Voyage } from "./voyage.js";
 
-/**
- * Game Forge Swarm — 60 FPS Three.js 3D WebGL Engine
- * Supports 4 genuinely distinct, rock-solid playable 3D genres:
- *   1. cyber_drift      (Neon Tokyo Cyber-Drift)
- *   2. asteroid_siege   (Mars Rover Asteroid Siege)
- *   3. citadel_defense  (Skyline Citadel Defense)
- *   4. abyssal_run      (Abyssal Sub Treasure Run)
- *
- * Features:
- *   - Real-time progressive 3D assembly via SSE (blueprint -> world rise -> assets pop -> live 60fps -> QA verified)
- *   - Live AI Autopilot (thrilling live gameplay immediately) + instant manual takeover via WASD/Arrows/Space/Click
- *   - Live in-place Mod Morph (mutates sky, weather, gravity, speed, boss size, colors without reloading!)
- *   - Real GLTFExporter (.glb) scene export
- */
+// Dispose shared materials and maps once when their owning scene is replaced.
+function releaseTree(root) {
+  const resources = new Set();
+  root.traverse((node) => {
+    if (node.isInstancedMesh) resources.add(node);
+    if (node.geometry) resources.add(node.geometry);
+    for (const mat of [node.material].flat()) {
+      if (!mat) continue;
+      resources.add(mat);
+      for (const value of Object.values(mat)) if (value?.isTexture) resources.add(value);
+    }
+  });
+  for (const resource of resources) resource.dispose();
+}
+
+function removeMesh(parent, node) {
+  parent.remove(node);
+  releaseTree(node);
+}
+
+// Repeated props share a mesh and material. Their individual transforms remain
+// available for the scrolling highway and for scene export.
+function batchScenery(root) {
+  const sets = new Map();
+  for (const mesh of root.children) {
+    if (!mesh.isMesh || mesh.children.length || mesh.isInstancedMesh) continue;
+    const geo = mesh.geometry, p = geo.parameters;
+    let key = geo.type;
+    if (geo.type === "BoxGeometry") {
+      mesh.scale.set(p.width, p.height, p.depth);
+      geo.scale(1 / p.width, 1 / p.height, 1 / p.depth);
+    } else if (geo.type === "ConeGeometry" || geo.type === "CylinderGeometry") {
+      const r = p.radius || p.radiusBottom;
+      key += `/${p.radialSegments}/${(p.radiusTop || 0) / r}`;
+      mesh.scale.set(r, p.height, r);
+      geo.scale(1 / r, 1 / p.height, 1 / r);
+    } else if (geo.type !== "TorusGeometry" && geo.type !== "SphereGeometry") {
+      continue;
+    } else {
+      key += JSON.stringify(p);
+    }
+    key += mesh.material.uuid;
+    if (!sets.has(key)) sets.set(key, []);
+    sets.get(key).push(mesh);
+  }
+  const batches = [];
+  for (const items of sets.values()) {
+    if (items.length < 2) continue;
+    const source = items[0];
+    const group = new THREE.InstancedMesh(source.geometry, source.material, items.length);
+    group.castShadow = source.castShadow;
+    group.receiveShadow = source.receiveShadow;
+    for (const [i, item] of items.entries()) {
+      root.remove(item);
+      if (i) item.geometry.dispose();
+      item.updateMatrix();
+      group.setMatrixAt(i, item.matrix);
+    }
+    root.add(group);
+    batches.push({ group, items });
+  }
+  return batches;
+}
 
 function hexInt(hex, fallback = 0x3b82f6) {
   if (typeof hex !== "string") return fallback;
@@ -605,7 +654,7 @@ export class GameForge3DEngine {
       antialias: true,
       alpha: false,
       powerPreference: "high-performance",
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
@@ -661,6 +710,12 @@ export class GameForge3DEngine {
     this.pickups = [];
     this.bullets = [];
     this.particles = [];
+    this.particleBatch = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 184);
+    this.particleBatch.frustumCulled = false;
+    this.particleBatch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.particleBatch.count = 0;
+    this.particleMatrix = new THREE.Matrix4();
+    this.scene.add(this.particleBatch);
     this.shockwaves = [];
     this.scrollingProps = [];
     this.turrets = [];
@@ -687,6 +742,29 @@ export class GameForge3DEngine {
     grid.position.y = 0.02;
     this.blueprintGroup.add(grid);
 
+    // A pair of receding city blocks frames the assembly space. One draw
+    // call for the towers, one for the roof lights, even on small screens.
+    const box = new THREE.BoxGeometry();
+    const towers = new THREE.InstancedMesh(box, new THREE.MeshBasicMaterial(), 64);
+    const rims = new THREE.InstancedMesh(box, new THREE.MeshBasicMaterial(), 64);
+    const transform = new THREE.Object3D();
+    for (let i = 0; i < 64; i++) {
+      const side = i % 2 ? 1 : -1;
+      const depth = Math.floor(i / 2) % 16;
+      const height = 1 + ((i * 47) % 13) * 0.65;
+      transform.position.set(side * (8 + Math.floor(i / 32) * 5 + Math.sin(i)), height / 2, 4 - depth * 3);
+      transform.scale.set(2.1, height, 2.4);
+      transform.updateMatrix();
+      towers.setMatrixAt(i, transform.matrix);
+      towers.setColorAt(i, new THREE.Color().setHSL(0.63 + 0.06 * Math.sin(i), 0.7, 0.12 + (i%4)*0.035));
+      transform.position.y = height;
+      transform.scale.y = 0.08;
+      transform.updateMatrix();
+      rims.setMatrixAt(i, transform.matrix);
+      rims.setColorAt(i, new THREE.Color(i%3 ? 0x49ddff : 0xff71c7));
+    }
+    this.blueprintGroup.add(towers, rims);
+
     const holoMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       wireframe: true,
@@ -695,6 +773,11 @@ export class GameForge3DEngine {
     });
     const holo = new THREE.Mesh(new THREE.IcosahedronGeometry(3.2, 1), holoMat);
     holo.position.set(0, 4.2, 0);
+    const core = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(2.85, 1),
+      new THREE.MeshNormalMaterial({ flatShading:true }),
+    );
+    holo.add(core);
     this.blueprintGroup.add(holo);
     this.blueprintHolocube = holo;
 
@@ -709,7 +792,8 @@ export class GameForge3DEngine {
 
   #bindInputs() {
     this._onKeyDown = (e) => {
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (document.querySelector("dialog[open]") || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (e.code === "Space" && document.activeElement?.matches("button, summary")) return;
       const code = e.code;
       if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyW", "KeyA", "KeyS", "KeyD"].includes(code)) {
         e.preventDefault();
@@ -726,6 +810,8 @@ export class GameForge3DEngine {
       this.keys.delete(e.code);
     };
     this._onResize = () => this.resize();
+    this._clearInput = () => this.keys.clear();
+    window.addEventListener("blur", this._clearInput);
     this._onPointerDown = () => {
       if (this.assemblyStage === "live" || this.assemblyStage === "verified") {
         if (this.autopilot) this.setAutopilot(false);
@@ -765,7 +851,9 @@ export class GameForge3DEngine {
     this.blueprintGroup.visible = true;
     this.worldGroup.visible = false;
     this.entityGroup.visible = false;
+    releaseTree(this.fxGroup);
     this.fxGroup.clear();
+    this.particleBatch.count = 0;
     this.particles = [];
     this.shockwaves = [];
     this.scene.background = new THREE.Color(0x060c1c);
@@ -814,10 +902,25 @@ export class GameForge3DEngine {
     if (!this.worldGroup.children.length || !this.hero || this.blueprintGroup.visible) {
       this.loadSpec(newSpec, "verified");
     }
+    const previous = this.spec;
+    if (previous?.genre !== newSpec.genre) {
+      this.loadSpec(newSpec, "verified");
+      return;
+    }
     this.spec = newSpec;
     this.assemblyStage = "verified";
     this.#updateWorldAtmosphere(newSpec);
-    this.#rebuildWeather(newSpec.world.weather, newSpec.world.landmark_emissive);
+    if (this.voyage) {
+      this.voyage.patch(this, newSpec, previous, releaseTree);
+    } else if (["ground_primary", "ground_secondary", "grid_color", "landmark_emissive"].some(
+      (key) => newSpec.world[key] !== previous.world[key]
+    )) {
+      // Replace the environment while preserving the active player and enemies.
+      this.#rebuildWorld(newSpec);
+    }
+    if (this.weatherKind !== newSpec.world.weather) {
+      this.#rebuildWeather(newSpec.world.weather, newSpec.world.landmark_emissive);
+    }
     this.#syncEntityStyles(newSpec);
     this.state.bossHpMax = Number(newSpec.physics.boss_hp) || 48;
 
@@ -827,6 +930,7 @@ export class GameForge3DEngine {
     this.state.shake = 0.65;
 
     // If giant boss was requested (low boss_trigger_score or scale >= 3), spawn boss IMMEDIATELY!
+    if (this.voyage) return;
     if ((newSpec.assets.boss.scale >= 2.9 || newSpec.physics.boss_trigger_score <= 350) && !this.state.bossActive) {
       this.#activateBoss();
     } else if (this.boss && this.state.bossActive) {
@@ -862,10 +966,16 @@ export class GameForge3DEngine {
     this.sunLight.color.set(w.sun_color);
     this.sunLight.intensity = Number(w.sun_intensity) || 2.1;
     this.heroLight.color.set(spec.assets.hero.emissive_color);
+    this.sunDisc?.material.color.set(w.sun_color);
   }
 
   #rebuildWorld(spec) {
+    releaseTree(this.worldGroup);
     this.worldGroup.clear();
+    this.weatherPoints = null;
+    this.voyage = null;
+    this.groundTex = null;
+    this.batches = [];
     this.scrollingProps = [];
     this.turrets = [];
     const w = spec.world;
@@ -887,6 +997,13 @@ export class GameForge3DEngine {
     );
     sunDisc.position.set(0, 26, -155);
     this.worldGroup.add(sunDisc);
+    this.sunDisc = sunDisc;
+    if (spec.genre === "pirate_voyage") {
+      sunDisc.position.set(-43, 36, -155);
+      this.voyage = new Voyage(this.worldGroup, spec);
+      this.#rebuildWeather(w.weather, w.landmark_emissive);
+      return;
+    }
 
     // Ground mesh with genre-crafted procedural texture
     this.groundTex = createGroundTexture(spec.genre, w.ground_primary, w.ground_secondary, w.grid_color);
@@ -1082,6 +1199,7 @@ export class GameForge3DEngine {
       }
     }
 
+    this.batches = batchScenery(this.worldGroup);
     this.#rebuildWeather(w.weather, w.landmark_emissive);
   }
 
@@ -1118,19 +1236,50 @@ export class GameForge3DEngine {
       transparent: true,
       opacity: 0.78,
     });
+    // A soft flake, a hollow bubble or a fine streak reads as weather even
+    // when it passes close to the camera. Limit the size of near particles.
+    mat.depthWrite = false;
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader.replace("#include <logdepthbuf_vertex>",
+        "gl_PointSize = min(gl_PointSize, 17.0);\n#include <logdepthbuf_vertex>");
+      const shape = weatherKind === "neon_rain"
+        ? "length(vec2((uv.x + uv.y * .12) * 8.0, uv.y))"
+        : "length(uv)";
+      const opacity = weatherKind === "bubbles"
+        ? "smoothstep(.25, .45, r) * (1.0 - smoothstep(.44, .5, r))"
+        : "1.0 - smoothstep(.12, .5, r)";
+      shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", `
+        #include <color_fragment>
+        vec2 uv = gl_PointCoord - vec2(.5);
+        float r = ${shape};
+        diffuseColor.a *= ${opacity};
+      `);
+    };
+    mat.customProgramCacheKey = () => this.weatherKind;
     this.weatherPoints = new THREE.Points(geo, mat);
     this.worldGroup.add(this.weatherPoints);
   }
 
   #rebuildEntities(spec) {
+    releaseTree(this.entityGroup);
     this.entityGroup.clear();
+    releaseTree(this.fxGroup);
     this.fxGroup.clear();
+    this.particleBatch.count = 0;
     this.enemies = [];
     this.pickups = [];
     this.bullets = [];
     this.particles = [];
     this.shockwaves = [];
 
+    this.state.treasure = null;
+    this.passivePoints = 0;
+    this.state.boostTimer = 0;
+    this.state.actionCooldown = 0;
+    if (this.voyage) {
+      this.voyage.start(this, spec);
+      return;
+    }
     this.hero = buildHeroMesh(spec.assets.hero);
     this.heroPos.set(0, 0, spec.genre === "cyber_drift" ? 4 : 0);
     this.heroVel.set(0, 0, 0);
@@ -1171,6 +1320,7 @@ export class GameForge3DEngine {
       this.boss.scale.setScalar(Math.max(1.5, Math.min(3.8, Number(spec.assets.boss.scale) || 2.2)));
     }
     this.state.bossName = spec.assets.boss.name;
+    this.voyage?.configure(spec);
   }
 
   #spawnEnemy(initial = false, idx = 0) {
@@ -1249,15 +1399,13 @@ export class GameForge3DEngine {
   #spawnBurst(x, y, z, colorHex, count = 14) {
     const density = Number(this.spec?.audio?.particle_density) || 1;
     const total = Math.min(36, Math.round(count * density));
-    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
-    const geo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
+    const color = new THREE.Color(colorHex);
     for (let i = 0; i < total; i += 1) {
       if (this.particles.length > 180) break;
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, y, z);
-      this.fxGroup.add(m);
       this.particles.push({
-        mesh: m,
+        position: new THREE.Vector3(x, y, z),
+        color,
+        size: .28,
         vel: new THREE.Vector3(
           (Math.random() - 0.5) * 18,
           3 + Math.random() * 11,
@@ -1282,6 +1430,12 @@ export class GameForge3DEngine {
 
   triggerSpecialAction() {
     if (!this.spec || this.state.actionCooldown > 0) return;
+    if (this.voyage) {
+      this.state.boostTimer = 1.8;
+      this.state.actionCooldown = 3.8;
+      this.callbacks.onSfx?.("boost");
+      return;
+    }
     this.state.actionCooldown = 1.45;
     this.state.boostTimer = 1.35;
     this.state.shake = 0.45;
@@ -1319,7 +1473,7 @@ export class GameForge3DEngine {
       hexInt(this.spec?.audio?.explosion_color, 0xff5722),
       14,
     );
-    this.entityGroup.remove(e.mesh);
+    removeMesh(this.entityGroup, e.mesh);
     this.enemies.splice(index, 1);
     this.state.combo = Math.min(12, this.state.combo + 1);
     this.state.score += (e.arch.score_value || 120) * Math.max(1, Math.min(4, Math.floor(this.state.combo / 2) + 1));
@@ -1350,7 +1504,12 @@ export class GameForge3DEngine {
     this.state.boostTimer = Math.max(0, this.state.boostTimer - dt);
     this.state.fireCooldown = Math.max(0, this.state.fireCooldown - dt);
 
-    // Steering input: Manual OR intelligent Live AI Autopilot!
+    if (this.voyage) {
+      this.voyage.step(this, dt);
+      return;
+    }
+
+    // Steering input: Manual or autopilot
     let ix = 0;
     let iz = 0;
     let boosting = this.state.boostTimer > 0;
@@ -1453,18 +1612,14 @@ export class GameForge3DEngine {
     if (Math.random() < 0.55) {
       const trailHex = hexInt(spec.audio.trail_color, 0x00f0ff);
       if (this.particles.length < 160) {
-        const m = new THREE.Mesh(
-          new THREE.BoxGeometry(0.18, 0.18, 0.18),
-          new THREE.MeshBasicMaterial({ color: trailHex }),
-        );
-        m.position.set(
-          this.heroPos.x + (Math.random() - 0.5) * 0.8,
-          0.7 + Math.random() * 0.5,
-          this.heroPos.z + (genre === "cyber_drift" ? 2.1 : 0.6),
-        );
-        this.fxGroup.add(m);
         this.particles.push({
-          mesh: m,
+          color: new THREE.Color(trailHex),
+          size: .18,
+          position: new THREE.Vector3(
+            this.heroPos.x + (Math.random() - 0.5) * 0.8,
+            0.7 + Math.random() * 0.5,
+            this.heroPos.z + (genre === "cyber_drift" ? 2.1 : 0.6),
+          ),
           vel: new THREE.Vector3((Math.random() - 0.5) * 1.4, 0.6, genre === "cyber_drift" ? 18 : 2),
           life: 0.34,
           maxLife: 0.34,
@@ -1483,6 +1638,13 @@ export class GameForge3DEngine {
         if (prop.position.z > 32) {
           prop.position.z -= 204;
         }
+      }
+      for (const { group, items } of this.batches) {
+        items.forEach((prop, i) => {
+          prop.updateMatrix();
+          group.setMatrixAt(i, prop.matrix);
+        });
+        group.instanceMatrix.needsUpdate = true;
       }
     }
 
@@ -1572,7 +1734,7 @@ export class GameForge3DEngine {
       }
 
       if (hit || b.life <= 0) {
-        this.fxGroup.remove(b.mesh);
+        removeMesh(this.fxGroup, b.mesh);
         this.bullets.splice(i, 1);
       }
     }
@@ -1585,7 +1747,7 @@ export class GameForge3DEngine {
         e.mesh.position.z += (eSpeed * e.speedMult + pSpeed * 0.55) * dt;
         e.mesh.position.x += Math.sin(t * 2 + e.phase) * dt * 1.4;
         if (e.mesh.position.z > 20) {
-          this.entityGroup.remove(e.mesh);
+          removeMesh(this.entityGroup, e.mesh);
           this.enemies.splice(i, 1);
           this.state.score += 20;
           continue;
@@ -1619,14 +1781,14 @@ export class GameForge3DEngine {
       if (genre === "cyber_drift") {
         p.mesh.position.z += pSpeed * boostMult * 1.15 * dt;
         if (p.mesh.position.z > 18) {
-          this.entityGroup.remove(p.mesh);
+          removeMesh(this.entityGroup, p.mesh);
           this.pickups.splice(i, 1);
           continue;
         }
       }
 
       if (p.mesh.position.distanceTo(this.heroPos) < 3.1) {
-        this.entityGroup.remove(p.mesh);
+        removeMesh(this.entityGroup, p.mesh);
         this.pickups.splice(i, 1);
         this.state.combo = Math.min(12, this.state.combo + 1);
         this.state.score += (spec.assets.collectible.value || 150) * this.state.combo;
@@ -1638,7 +1800,9 @@ export class GameForge3DEngine {
     }
 
     // Passive score + shield regen
-    this.state.score += Math.round(dt * (boosting ? 38 : 18));
+    this.passivePoints = (this.passivePoints || 0) + dt * (boosting ? 38 : 18);
+    this.state.score += Math.floor(this.passivePoints);
+    this.passivePoints %= 1;
     this.state.shield = Math.min(this.state.shieldMax, this.state.shield + (Number(phys.shield_regen) || 2) * dt);
   }
 
@@ -1660,18 +1824,26 @@ export class GameForge3DEngine {
   }
 
   #stepParticlesAndWeather(dt) {
-    // Particles
+    // A single draw covers all live trails, sparks and impact fragments.
+    const batch = this.particleBatch;
+    batch.count = 0;
     for (let i = this.particles.length - 1; i >= 0; i -= 1) {
       const p = this.particles[i];
-      p.mesh.position.addScaledVector(p.vel, dt);
-      p.vel.y -= 12 * dt;
       p.life -= dt;
-      const ratio = Math.max(0.01, p.life / p.maxLife);
-      p.mesh.scale.setScalar(ratio);
       if (p.life <= 0) {
-        this.fxGroup.remove(p.mesh);
         this.particles.splice(i, 1);
+        continue;
       }
+      p.position.addScaledVector(p.vel, dt);
+      p.vel.y -= (this.spec?.physics?.gravity ?? 12) * dt;
+      const size = p.size * p.life / p.maxLife;
+      batch.setMatrixAt(batch.count, this.particleMatrix.makeScale(size, size, size).setPosition(p.position));
+      batch.setColorAt(batch.count, p.color);
+      batch.count++;
+    }
+    if (batch.count) {
+      batch.instanceMatrix.needsUpdate = true;
+      batch.instanceColor.needsUpdate = true;
     }
 
     // Shockwaves
@@ -1682,7 +1854,7 @@ export class GameForge3DEngine {
       sw.mesh.scale.setScalar(sw.radius);
       sw.mesh.material.opacity = Math.max(0, sw.life * 1.6);
       if (sw.life <= 0) {
-        this.fxGroup.remove(sw.mesh);
+        removeMesh(this.fxGroup, sw.mesh);
         this.shockwaves.splice(i, 1);
       }
     }
@@ -1726,6 +1898,9 @@ export class GameForge3DEngine {
     if (this.cameraMode === "tactical") {
       desiredPos = new THREE.Vector3(this.heroPos.x * 0.45 + sx, 24 + sy, this.heroPos.z + 22);
       lookTarget = new THREE.Vector3(this.heroPos.x * 0.4, 1.0, this.heroPos.z - 4);
+    } else if (this.voyage) {
+      desiredPos = new THREE.Vector3(this.heroPos.x * .89 + 5.5 + sx, 6.7 + sy, 12);
+      lookTarget = new THREE.Vector3(this.heroPos.x * .73 - 1.8, 2.65, -5);
     } else if (isDrift) {
       desiredPos = new THREE.Vector3(this.heroPos.x * 0.58 + sx, 5.6 + sy, this.heroPos.z + 11.4);
       lookTarget = new THREE.Vector3(this.heroPos.x * 0.36, 2.8, -32);
@@ -1749,7 +1924,7 @@ export class GameForge3DEngine {
     requestAnimationFrame(() => this.#animate());
 
     const now = performance.now();
-    const dt = Math.min(0.05, Math.max(0.004, (now - this.lastFrame) / 1000));
+    const dt = Math.min(.05, Math.max(.001, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
     this.state.time += dt;
 
@@ -1784,7 +1959,9 @@ export class GameForge3DEngine {
       }
 
       if (this.assemblyStage === "live" || this.assemblyStage === "verified") {
-        this.#stepGameplay(dt);
+        // Substep slow devices to keep steering and collisions consistent.
+        const steps = Math.ceil(dt / .017);
+        for (let step = 0; step < steps; step++) this.#stepGameplay(dt / steps);
       }
       this.#stepParticlesAndWeather(dt);
     }
@@ -1801,6 +1978,7 @@ export class GameForge3DEngine {
   }
 
   async exportGLB(filename = "game-forge-scene.glb") {
+    const { GLTFExporter } = await import("three/addons/exporters/GLTFExporter.js");
     const exporter = new GLTFExporter();
     const buffer = await new Promise((resolve, reject) => {
       exporter.parse(
@@ -1826,7 +2004,9 @@ export class GameForge3DEngine {
     window.removeEventListener("keydown", this._onKeyDown);
     window.removeEventListener("keyup", this._onKeyUp);
     window.removeEventListener("resize", this._onResize);
+    window.removeEventListener("blur", this._clearInput);
     this.canvas.removeEventListener("pointerdown", this._onPointerDown);
+    releaseTree(this.scene);
     this.renderer.dispose();
   }
 }

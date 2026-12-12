@@ -91,6 +91,16 @@ export const PRESETS: readonly GamePreset[] = [
     tagline: "Deep-sea submarine weaving through glowing ruins with sonar pulse & Leviathan chase",
     accent_hex: "#10b981",
   },
+  {
+    id: "pirate-voyage",
+    genre: "pirate_voyage",
+    genre_label: "Pirate sailing",
+    label: "Corsair Cove",
+    short_label: "Pirate Voyage",
+    prompt: "Sail a pirate ship through tropical islands. Dodge rival ships and collect floating treasure chests.",
+    tagline: "Steer between islands and bring home the treasure",
+    accent_hex: "#0891b2",
+  },
 ] as const;
 
 export const LIVE_MOD_CHIPS: readonly LiveModChip[] = [
@@ -240,48 +250,44 @@ export function findPreset(idOrPrompt?: string | null): GamePreset | undefined {
   );
 }
 
+export function wantsSailing(prompt: string): boolean {
+  return /\b(pirates?|pirate[- ]?ships?|buccaneers?|corsairs?|galleons?|schooners?|sloops?|sailboats?|sailing|sail(?: a)? (?:boat|ship)|tall ships?|naval|nautical|treasure island|sea of thieves)\b/i.test(prompt)
+    && !/\b(space pirates?|spaceships?|starships?|submarines?)\b/i.test(prompt);
+}
+
+export class UnsupportedGamePrompt extends Error {
+  constructor() {
+    super("Try a pirate ship, drift race, Mars rover, fortress defense or submarine game. You can customize any of the five styles below.");
+  }
+}
+
 export function classifyPromptToGenre(
   prompt: string,
   presetId?: string | null,
 ): { genre: GameGenre; preset: GamePreset | null; inferredTitle: string } {
-  const preset = findPreset(presetId) ?? findPreset(prompt) ?? null;
-  if (preset) {
+  const lower = prompt.trim().toLowerCase();
+  const preset = findPreset(prompt) ?? findPreset(presetId);
+  if (preset && (!lower || findPreset(prompt) || lower === preset.prompt.toLowerCase())) {
     return { genre: preset.genre, preset, inferredTitle: preset.label };
   }
 
-  const lower = prompt.toLowerCase();
-  let genre: GameGenre = "cyber_drift";
-
-  if (
-    /(sub|submarine|ocean|abyss|deep sea|underwater|coral|kraken|leviathan|pirate|aqua|reef|trench|shark)/.test(
-      lower,
-    )
-  ) {
+  // Match the requested game, not an incidental adjective or a hash of unknown text.
+  if (/\b(chess|checkers|puzzle|sudoku|solitaire|casino|blackjack|poker|platformer|soccer|football|basketball|golf|tennis|pinball|farming|trivia|rpg|dating sim|city builder|flight simulator|space pirates?|spaceships?|starships?)\b/.test(lower)) {
+    throw new UnsupportedGamePrompt();
+  }
+  let genre: GameGenre;
+  if (wantsSailing(prompt)) {
+    return { genre: "pirate_voyage", preset: null, inferredTitle: "Corsair Cove" };
+  } else if (/\b(sub|submarines?|ocean|abyss|abyssal|deep sea|underwater|coral|kraken|leviathan|reef|trench|sharks?)\b/.test(lower)) {
     genre = "abyssal_run";
-  } else if (
-    /(citadel|tower defense|turret|fortress|castle|sky island|defend|bastion|siege golem|airship|orbital|kingdom)/.test(
-      lower,
-    )
-  ) {
+  } else if (/\b(citadel|tower defen[cs]e|turrets?|fortress|castle|sky island|bastion|siege golem|airship)\b/.test(lower)) {
     genre = "citadel_defense";
-  } else if (
-    /(mars|rover|asteroid|arena|survivor|shooter|twin-stick|mech|alien|zombie|swarm|volcan|lava|crater|moon|lunar|space battle|tank|dungeon)/.test(
-      lower,
-    )
-  ) {
-    genre = "asteroid_siege";
-  } else if (
-    /(drift|race|racer|racing|cyber|tokyo|highway|hovercar|bike|speed|rally|alpine|f1|kart|runner|neon|synthwave|tron)/.test(
-      lower,
-    )
-  ) {
+  } else if (/\b(drift|drifting|races?|racers?|racing|highway|hovercars?|rally|f1|karts?|go-kart|expressway|cars?)\b/.test(lower)) {
     genre = "cyber_drift";
+  } else if (/\b(mars|rovers?|asteroids?|survivor|shooter|twin-stick|mechs?|alien swarms?|space battle|arena survival)\b/.test(lower)) {
+    genre = "asteroid_siege";
   } else {
-    // Default exciting genre based on hash of prompt so varied prompts pick varied engines
-    let h = 0;
-    for (let i = 0; i < lower.length; i += 1) h = (h * 31 + lower.charCodeAt(i)) >>> 0;
-    const genres: GameGenre[] = ["cyber_drift", "asteroid_siege", "citadel_defense", "abyssal_run"];
-    genre = genres[h % genres.length];
+    throw new UnsupportedGamePrompt();
   }
 
   const cleanWords = prompt

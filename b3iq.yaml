@@ -1,6 +1,6 @@
 version: 1
 name: game-swarm
-description: Game Forge Swarm — 40 live AI agents build, 3D-sculpt, sound-score, and playtest a playable 60fps Three.js 3D WebGL game in ~5 seconds across 41 isolated Firecracker microVMs (1 parent + 4x10 pipelined COW forks) on B3IQ.
+description: Game Forge turns a prompt into a playable browser game. Edit, replay and export it or inspect a 3D build by a swarm.
 
 infer:
   models:
@@ -13,9 +13,14 @@ sandboxes:
     vcpu: 1
     memory_mib: 512
 
+volumes:
+  studio:
+    size_gib: 1
+    description: Saved studio runs and agent results
+
 services:
   - name: studio
-    description: Game Forge Swarm web studio, 40/60-agent SSE orchestrator, pipelined Firecracker COW fork engine, 8-bot QA physics playtester, 16-agent Live Mod engine, and local Three.js 3D WebGL viewport.
+    description: Game Forge composer, isolated browser player, and 3D studio with live agent inspection.
     build:
       template: base
       lockfiles: [package.json, package-lock.json]
@@ -24,8 +29,11 @@ services:
         mode: allowlist
         allow: [registry.npmjs.org]
     command: [node, src/server.ts]
+    mounts:
+      - volume: studio
+        path: /data
     env:
-      DATA_DIR: /tmp/game-swarm-data
+      DATA_DIR: /data
       B3IQ_MODEL: b3os/default
       SANDBOX_TEMPLATE: code-interpreter
       SANDBOX_VCPU: "1"
@@ -53,7 +61,7 @@ services:
 
 evals:
   - name: game-swarm-smoke
-    description: Verifies all 4 genre compilers, 40/60-agent roster, QA physics simulator, Live Mod merger, Blender Python exporter, and API contract.
+    description: Verifies 3D genre compilers, 40/60-agent roster, QA physics simulator, Live Mod merger, Blender Python exporter, and API contract.
     service: studio
     cases: evals/cases.jsonl
     call:

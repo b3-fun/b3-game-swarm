@@ -402,6 +402,40 @@ export function parseJsonLoose(text: string): Record<string, unknown> {
 }
 
 export function getDefaultGameSpec(genre: GameGenre, customTitle?: string): CompiledGameSpec {
+  if (genre === "pirate_voyage") {
+    // Share the ocean palette schema and QA defaults, but use a surface sailing simulation.
+    const spec = getDefaultGameSpec("abyssal_run");
+    spec.genre = genre;
+    spec.title = customTitle || "Corsair Cove";
+    spec.genre_label = "Pirate sailing";
+    spec.subtitle = "Treasure passage";
+    spec.tagline = "Collect chests, dodge corsairs and ride the wind.";
+    spec.mission_objective = "Bring home eight chests before the kraken takes your ship";
+    spec.controls_hint = "A / D steer · W sail · S slow · Space catch wind · Collect 8 chests";
+    spec.action_label = "Catch wind";
+    Object.assign(spec.world, {
+      biome_name: "Emerald archipelago", sky_top: "#2778be", sky_horizon: "#c0ecf5", sky_bottom: "#a4e4d8",
+      fog_color: "#a1d8ec", fog_density: 0.009, ground_primary: "#047f9f", ground_secondary: "#165881",
+      grid_color: "#86eddf", landmark_color: "#f4d99d", landmark_emissive: "#d5effc",
+      ambient_color: "#daf7ff", ambient_intensity: 1.95, sun_color: "#ffefc1", sun_intensity: 2.2,
+      weather: "none",
+    });
+    Object.assign(spec.assets.hero, {
+      name: "The Tempest", shape: "sailing_ship", body_color: "#683822", accent_color: "#f9e3b5",
+      emissive_color: "#f8c658", thruster_color: "#edfaff", scale: 1, thruster_count: 0,
+    });
+    spec.assets.enemies.forEach((enemy, i) => {
+      enemy.name = ["Reef runner", "Red corsair", "Rival sloop"][i];
+      enemy.shape = "corsair";
+      enemy.body_color = "#632f24";
+    });
+    spec.assets.collectible = { name: "Gold chest", shape: "chest", color: "#9a5123", emissive_color: "#ffd55f", value: 100 };
+    Object.assign(spec.assets.boss, { name: "The Kraken", scale: 2.1, core_color: "#c34c65" });
+    Object.assign(spec.physics, { player_speed: 14, turn_rate: 3.6, spawn_rate: 1, gravity: 9.8, boost_multiplier: 1.65 });
+    Object.assign(spec.audio, { trail_color: "#e3ffff", hud_accent: "#ffb734", scale: "dorian", bpm: 118 });
+    spec.voyage = { swell: 1, treasure_spacing: 19, rivals: 3 };
+    return spec;
+  }
   if (genre === "asteroid_siege") {
     return {
       genre: "asteroid_siege",
@@ -920,6 +954,8 @@ export function buildAgentPrompt(params: {
     isMod
       ? `LIVE_MOD_REQUEST: ${modPrompt!.slice(0, 220)} (CURRENT: title=${currentSpec.title}, weather=${currentSpec.world.weather}, gravity=${currentSpec.physics.gravity}, speed=${currentSpec.physics.player_speed}, boss_scale=${currentSpec.assets.boss.scale})`
       : `BASE_PALETTE: sky=${currentSpec.world.sky_horizon} grid=${currentSpec.world.grid_color} hero=${currentSpec.assets.hero.emissive_color}`,
+    isMod ? "Return only fields the player asked to change. Omit all other fields." : "",
+    genre === "pirate_voyage" ? "Preserve the sailing vessel, tropical islands and ocean setting. No futuristic machinery." : "",
     `Return ONLY valid compact JSON matching: ${schemaByDept[role.dept_id]}`,
   ];
 
@@ -936,12 +972,74 @@ export function buildAgentPrompt(params: {
   ];
 }
 
-export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string): void {
+export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string, base: CompiledGameSpec = spec): void {
   const lower = prompt.toLowerCase();
 
-  // Weather & atmospheric cues directly honored cleanly
-  if (/(neon rain|cyber rain|rain|storm|monsoon)/.test(lower)) {
+  const speed = base.physics.player_speed;
+  if (/\b(slower|slow down|half speed|slower sailing)\b/.test(lower)) {
+    spec.physics.player_speed = Math.max(5, Math.round(speed * (/half/.test(lower) ? .5 : .7)));
+  } else if (/\b(faster|speed up|quicker)\b/.test(lower)) {
+    spec.physics.player_speed = Math.min(64, Math.round(speed * 1.35));
+  }
+  if (/\b(harder|more enemies|more rivals|difficult)\b/.test(lower)) {
+    spec.physics.spawn_rate = Math.min(2.6, base.physics.spawn_rate * 1.4);
+    spec.physics.enemy_speed = Math.min(32, base.physics.enemy_speed * 1.3);
+  } else if (/\b(easier|fewer enemies|fewer rivals)\b/.test(lower)) {
+    spec.physics.spawn_rate = Math.max(.35, base.physics.spawn_rate * .65);
+    spec.physics.enemy_speed = Math.max(5, base.physics.enemy_speed * .7);
+  }
+  const colors: Record<string, string> = {
+    red: "#ce272f", blue: "#205ac7", green: "#27a96b", purple: "#863acc", pink: "#ff79b0",
+    yellow: "#ffca38", gold: "#e4a129", white: "#fff5df", black: "#172137", orange: "#ff821e",
+  };
+  const color = "(red|blue|green|purple|pink|yellow|gold|white|black|orange)";
+  const selectedColor = (item: string) => {
+    const match = lower.match(new RegExp(`\\b${color} (?:${item})\\b|\\b(?:${item}) (?:to |are |is )?${color}\\b`));
+    return match && colors[match[1] || match[2]];
+  };
+  const body = selectedColor("car|rover|ship|boat|hull|submarine|sub|craft|vehicle|drone|player");
+  if (body) spec.assets.hero.body_color = body;
+  const sails = selectedColor("sails?|canvas|flags?");
+  if (sails && spec.voyage) spec.assets.hero.accent_color = sails;
+  if (spec.voyage && base.voyage) {
+    const v = spec.voyage;
+    if (/(big waves|rough|storm|huge waves|high seas|choppy)/.test(lower)) v.swell = 2.4;
+    if (/(calm|smooth water|gentle waves)/.test(lower)) v.swell = .28;
+    if (/(more (?:gold|treasure|coins|chests)|double (?:loot|treasure)|riches)/.test(lower)) v.treasure_spacing = Math.max(7, base.voyage.treasure_spacing / 2);
+    if (/(more (?:enemy|pirate|rival|ships)|harder|fleet)/.test(lower)) v.rivals = Math.min(8, base.voyage.rivals + 3);
+    if (/(peaceful|no (?:enemies|rivals|enemy|pirates)|remove (?:enemies|rivals))/.test(lower)) {
+      v.rivals = 0;
+      v.kraken = false;
+    }
+    if (/(easier|fewer (?:pirates|rivals|enemies))/.test(lower)) v.rivals = Math.max(0, base.voyage.rivals - 2);
+    if (/(larger|bigger|giant) (?:pirate )?(?:ship|boat)/.test(lower)) spec.assets.hero.scale = 1.2;
+    if (/\b(?:no|without|remove|disable|hide) (?:the |a )?(?:kraken|sea monster)\b/.test(lower)) {
+      v.kraken = false;
+    } else if (/\b(?:kraken|sea monster)\b/.test(lower)) {
+      v.kraken = true;
+      spec.physics.boss_trigger_score = 100;
+    }
+  }
+
+  // Weather and time of day can change independently in one request.
+  if (/\b(rain|raining|rainy|rainstorm|storm|stormy|thunderstorm|monsoon)\b/.test(lower) && !/(stop (?:the )?rain|no rain|remove (?:the )?rain)/.test(lower)) {
     spec.world.weather = "neon_rain";
+  } else if (/(clear weather|clear skies|sunny|stop (?:the )?rain|no rain|calm seas|remove (?:the )?rain)/.test(lower)) {
+    spec.world.weather = "none";
+  }
+  if (/(storm|night|midnight|dark sky)/.test(lower)) {
+    Object.assign(spec.world, {
+      sky_top: "#071630", sky_horizon: "#405371", sky_bottom: "#123557",
+      fog_color: "#354d6a", ground_primary: "#10446a", ground_secondary: "#071f39",
+      sun_color: "#a8c4ed", sun_intensity: 1.25, ambient_intensity: 1.1,
+    });
+  } else if (/(sunny|daytime|daylight|bright day|clear skies)/.test(lower)) {
+    const original = getDefaultGameSpec(spec.genre).world;
+    Object.assign(spec.world, {
+      sky_top: original.sky_top, sky_horizon: original.sky_horizon, sky_bottom: original.sky_bottom,
+      fog_color: original.fog_color, ground_primary: original.ground_primary, ground_secondary: original.ground_secondary,
+      sun_color: original.sun_color, sun_intensity: original.sun_intensity, ambient_intensity: original.ambient_intensity,
+    });
   } else if (/(volcan|lava|magma|inferno|ember|fire)/.test(lower)) {
     spec.world.weather = "embers";
     spec.world.sky_top = "#1f0808";
@@ -990,10 +1088,10 @@ export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string): v
   if (/(low-gravity|low gravity|zero-g|moon)/.test(lower)) {
     spec.physics.gravity = Math.min(spec.physics.gravity, 4.4);
   }
-  if (/(2x|2×|turbo|hyper|double speed|ultra fast|overdrive)/.test(lower)) {
-    spec.physics.player_speed = Math.min(54, Math.round(spec.physics.player_speed * 1.48));
-    spec.physics.boost_multiplier = Math.min(2.5, Math.round(spec.physics.boost_multiplier * 1.25 * 100) / 100);
-    spec.audio.bpm = Math.min(168, spec.audio.bpm + 22);
+  if (/(2x|2×|turbo|hyper|double (?:the )?speed|twice as fast|ultra fast|overdrive)/.test(lower)) {
+    spec.physics.player_speed = Math.min(64, Math.round(base.physics.player_speed * (/2[x×]|double (?:the )?speed|twice as fast/.test(lower) ? 2 : 1.48)));
+    spec.physics.boost_multiplier = Math.min(2.5, Math.round(base.physics.boost_multiplier * 1.25 * 100) / 100);
+    spec.audio.bpm = Math.min(168, base.audio.bpm + 22);
   }
   if (/(giant boss|mega boss|titan boss|colossal|kaiju|huge boss)/.test(lower)) {
     spec.assets.boss.scale = Math.max(spec.assets.boss.scale, 3.35);
@@ -1001,8 +1099,8 @@ export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string): v
     spec.physics.boss_trigger_score = 220; // Trigger giant boss almost immediately!
   }
   if (/(explosive swarm|swarms|horde|chaos|mayhem)/.test(lower)) {
-    spec.physics.spawn_rate = Math.min(2.6, Math.round(spec.physics.spawn_rate * 1.45 * 100) / 100);
-    spec.audio.particle_density = Math.min(2.0, Math.round(spec.audio.particle_density * 1.45 * 100) / 100);
+    spec.physics.spawn_rate = Math.min(2.6, Math.round(base.physics.spawn_rate * 1.45 * 100) / 100);
+    spec.audio.particle_density = Math.min(2.0, Math.round(base.audio.particle_density * 1.45 * 100) / 100);
   }
 }
 
@@ -1011,6 +1109,7 @@ export function mergeDepartmentOutputs(
   deptId: DepartmentId,
   payloads: Array<{ role_id: string; data: Record<string, unknown> }>,
   prompt: string,
+  base: CompiledGameSpec = getDefaultGameSpec(spec.genre),
 ): string {
   if (deptId === "world") {
     for (const { role_id, data } of payloads) {
@@ -1033,9 +1132,9 @@ export function mergeDepartmentOutputs(
         spec.world.landmark_emissive = sanitizeHex(data.landmark_emissive, spec.world.landmark_emissive);
       }
     }
-    applyPromptThemeHints(spec, prompt);
+    applyPromptThemeHints(spec, prompt, base);
     spec.assembly_stage = "world";
-    return `${spec.world.biome_name} · weather: ${spec.world.weather.replace("_", " ")} · PBR skyline lit`;
+    return `${spec.world.biome_name} · ${spec.world.weather === "none" ? "clear" : spec.world.weather.replace("_", " ")}`;
   }
 
   if (deptId === "assets") {
@@ -1072,7 +1171,7 @@ export function mergeDepartmentOutputs(
         );
       }
     }
-    applyPromptThemeHints(spec, prompt);
+    applyPromptThemeHints(spec, prompt, base);
     spec.assembly_stage = "assets";
     return `${spec.assets.hero.name} + 3 enemy rigs + ${spec.assets.boss.name} (${spec.assets.triangle_estimate.toLocaleString()} tris)`;
   }
@@ -1095,7 +1194,7 @@ export function mergeDepartmentOutputs(
         spec.mission_objective = cleanLabel(data.mission, spec.mission_objective, 96);
       }
     }
-    applyPromptThemeHints(spec, prompt);
+    applyPromptThemeHints(spec, prompt, base);
     return `speed ${spec.physics.player_speed} · g=${spec.physics.gravity}m/s² · boost ${spec.physics.boost_multiplier}×`;
   }
 
@@ -1118,7 +1217,7 @@ export function mergeDepartmentOutputs(
         spec.audio.hud_accent = sanitizeHex(data.hud_accent, spec.audio.hud_accent);
       }
     }
-    applyPromptThemeHints(spec, prompt);
+    applyPromptThemeHints(spec, prompt, base);
     spec.assembly_stage = "live";
     return `${spec.audio.bpm} BPM ${spec.audio.scale.replace("_", " ")} Web Audio synth + VFX trails`;
   }
@@ -1187,11 +1286,25 @@ export function calibrateFromQaResults(spec: CompiledGameSpec, bots: QaBotResult
 
 export function diffModChanges(before: CompiledGameSpec, after: CompiledGameSpec, modPrompt: string): string[] {
   const changes: string[] = [];
+  if (before.genre !== after.genre) changes.push(after.genre_label);
+  if (before.physics.boss_trigger_score !== after.physics.boss_trigger_score) {
+    changes.push(after.voyage ? "Kraken arriving" : "Earlier boss");
+  }
+  if (after.voyage && before.voyage) {
+    if (after.voyage.kraken === false && before.voyage.kraken !== false) changes.push("Kraken removed");
+    if (after.voyage.kraken && before.voyage.kraken === false && !changes.includes("Kraken arriving")) changes.push("Kraken arriving");
+    if (before.voyage.rivals !== after.voyage.rivals) changes.push(`${after.voyage.rivals} rival ships`);
+    if (before.voyage.swell !== after.voyage.swell) changes.push(after.voyage.swell > 1 ? "Rough seas" : "Calm seas");
+    if (before.voyage.treasure_spacing !== after.voyage.treasure_spacing) changes.push("More treasure");
+    if (before.assets.hero.accent_color !== after.assets.hero.accent_color) changes.push("New sail color");
+  }
+  if (before.assets.hero.body_color !== after.assets.hero.body_color) changes.push("New hull color");
+  if (before.assets.hero.scale !== after.assets.hero.scale) changes.push("Resized player");
   if (before.world.weather !== after.world.weather) {
-    changes.push(`Weather -> ${after.world.weather.replace("_", " ")}`);
+    changes.push(after.world.weather === "none" ? "Clear skies" : after.world.weather === "neon_rain" ? "Rain" : after.world.weather.replace("_", " "));
   }
   if (before.world.sky_horizon !== after.world.sky_horizon) {
-    changes.push(`Atmosphere -> ${after.world.sky_horizon}`);
+    changes.push(/sunset|golden hour/i.test(modPrompt) ? "Sunset" : /night|storm/i.test(modPrompt) ? "Night sky" : "New lighting");
   }
   if (Math.abs(before.physics.gravity - after.physics.gravity) >= 0.4) {
     changes.push(`Gravity ${before.physics.gravity} -> ${after.physics.gravity} m/s²`);
@@ -1209,9 +1322,14 @@ export function diffModChanges(before: CompiledGameSpec, after: CompiledGameSpec
     changes.push(`Synth ${before.audio.bpm} -> ${after.audio.bpm} BPM`);
   }
   if (changes.length === 0) {
-    changes.push(`Live shader & tuning patch: ${modPrompt.slice(0, 48)}`);
+    if (before.world.grid_color !== after.world.grid_color || before.world.ground_primary !== after.world.ground_primary
+        || before.world.sky_top !== after.world.sky_top || before.world.fog_color !== after.world.fog_color) changes.push("New environment colors");
+    if (before.assets.hero.emissive_color !== after.assets.hero.emissive_color) changes.push("New player lighting");
+    if (before.physics.enemy_speed !== after.physics.enemy_speed) changes.push("Rival speed changed");
+    if (before.audio.trail_color !== after.audio.trail_color || before.audio.spark_color !== after.audio.spark_color) changes.push("New effects");
+    if (before.audio.scale !== after.audio.scale || before.audio.lead_wave !== after.audio.lead_wave) changes.push("New soundtrack");
   }
-  return changes.slice(0, 5);
+  return changes;
 }
 
 /**

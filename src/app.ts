@@ -1,3 +1,6 @@
+import { registerFreeform } from "./freeform.ts";
+import { demoGame } from "./demoGame.ts";
+import { exportGame } from "./player.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +23,7 @@ import {
   buildModRoster,
   buildStudioRoster,
   classifyPromptToGenre,
+  UnsupportedGamePrompt,
 } from "./roster.ts";
 import type { RunEvent, SwarmSize } from "./types.ts";
 
@@ -29,11 +33,19 @@ const THREE_DIR = path.join(ROOT_DIR, "node_modules", "three");
 const APP_VERSION = "1.0.0";
 
 const STATIC_FILES: Record<string, { filePath: string; contentType: string; binary?: boolean }> = {
-  "/": { filePath: path.join(PUBLIC_DIR, "index.html"), contentType: "text/html; charset=utf-8" },
-  "/index.html": { filePath: path.join(PUBLIC_DIR, "index.html"), contentType: "text/html; charset=utf-8" },
+  "/": { filePath: path.join(PUBLIC_DIR, "forge.html"), contentType: "text/html; charset=utf-8" },
+  "/index.html": { filePath: path.join(PUBLIC_DIR, "forge.html"), contentType: "text/html; charset=utf-8" },
+  "/studio": { filePath: path.join(PUBLIC_DIR, "index.html"), contentType: "text/html; charset=utf-8" },
+  "/forge.css": { filePath: path.join(PUBLIC_DIR, "forge.css"), contentType: "text/css; charset=utf-8" },
+  "/forge.js": { filePath: path.join(PUBLIC_DIR, "forge.js"), contentType: "text/javascript; charset=utf-8" },
+  "/runner.js": { filePath: path.join(PUBLIC_DIR, "runner.js"), contentType: "text/javascript; charset=utf-8" },
+  ...Object.fromEntries(["sea", "orbit", "pairs"].map(name => [`/${name}.webp`, {
+    filePath: path.join(PUBLIC_DIR, `${name}.webp`), contentType: "image/webp", binary: true,
+  }])),
   "/b3iq-ui.css": { filePath: path.join(PUBLIC_DIR, "b3iq-ui.css"), contentType: "text/css; charset=utf-8" },
   "/styles.css": { filePath: path.join(PUBLIC_DIR, "styles.css"), contentType: "text/css; charset=utf-8" },
   "/app.js": { filePath: path.join(PUBLIC_DIR, "app.js"), contentType: "text/javascript; charset=utf-8" },
+  "/voyage.js": { filePath: path.join(PUBLIC_DIR, "voyage.js"), contentType: "text/javascript; charset=utf-8" },
   "/engine3d.js": { filePath: path.join(PUBLIC_DIR, "engine3d.js"), contentType: "text/javascript; charset=utf-8" },
   "/audio.js": { filePath: path.join(PUBLIC_DIR, "audio.js"), contentType: "text/javascript; charset=utf-8" },
   "/favicon.svg": { filePath: path.join(PUBLIC_DIR, "favicon.svg"), contentType: "image/svg+xml" },
@@ -64,12 +76,21 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
 
   app.use("*", async (c, next) => {
     await next();
-    if (c.req.path.startsWith("/vendor/three/") || c.req.path.endsWith(".woff2")) {
+    if (c.req.path === "/api/create") {
+      c.header("Cache-Control", "no-store");
+    } else if (c.req.path.startsWith("/vendor/three/") || c.req.path.endsWith(".woff2")) {
       c.header("Cache-Control", "public, max-age=86400");
     } else {
       c.header("Cache-Control", "private, no-cache");
     }
     c.header("X-Content-Type-Options", "nosniff");
+  });
+
+  registerFreeform(app, config);
+  app.get("/api/example/:name", (c) => {
+    const name = c.req.param("name");
+    if (name !== "pairs" && name !== "orbit") return c.notFound();
+    return c.json(demoGame(name === "orbit" ? "Space golf" : "Flower memory"));
   });
 
   app.get("/healthz", (c) => {
@@ -97,8 +118,15 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
       model: config.model,
       demo_mode: config.demoMode,
       presets: PRESETS,
+      // Local playable examples cost no builds. Only POST /api/runs starts the swarm.
+      examples: Object.fromEntries(PRESETS.map((preset) => [preset.id, getDefaultGameSpec(preset.genre)])),
       mod_chips: LIVE_MOD_CHIPS,
       departments: DEPARTMENTS,
+      rosters: Object.fromEntries(([40, 60] as const).map((size) => [
+        size, buildStudioRoster(size).map(({ agent_index, dept_id, role_title, wave_index, focus_hint }) => ({
+          agent_index, dept_id, role_title, wave_index, focus_hint,
+        })),
+      ])),
     });
   });
 
@@ -138,12 +166,15 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
       );
     }
 
-    const { run } = orchestrator.launchBuild({
-      prompt,
-      preset_id: presetId,
-      swarm_size: swarmSize,
-    });
-    return c.json({ run }, 201);
+    try {
+      const { run } = orchestrator.launchBuild({ prompt, preset_id: presetId, swarm_size: swarmSize });
+      return c.json({ run }, 201);
+    } catch (error) {
+      if (error instanceof UnsupportedGamePrompt) {
+        return c.json({ error: "unsupported_game", detail: error.message }, 422);
+      }
+      throw error;
+    }
   });
 
   app.get("/api/runs/:id", (c) => {
@@ -223,7 +254,10 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
         }),
       });
 
-      if (run.status === "completed" || run.status === "failed") {
+      // The snapshot write yields. Check for a terminal state before subscribing.
+      const current = db.getRun(runId) ?? run;
+      if (current.status === "completed" || current.status === "failed") {
+        const run = current;
         await stream.writeSSE({
           event: run.status === "completed" ? "run_done" : "run_error",
           data: JSON.stringify({
@@ -270,6 +304,22 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
         stream.onAbort(finish);
       });
     });
+  });
+
+  app.get("/api/examples/:id/game.html", (c) => {
+    const preset = PRESETS.find(({ id }) => id === c.req.param("id"));
+    if (!preset) return c.json({ error: "not_found" }, 404);
+    c.header("Content-Disposition", `attachment; filename="${preset.id}.html"`);
+    return c.html(exportGame(getDefaultGameSpec(preset.genre)));
+  });
+
+  app.get("/api/runs/:id/export/game.html", (c) => {
+    const run = db.getRun(c.req.param("id"));
+    if (!run) return c.json({ error: "not_found" }, 404);
+    if (run.status !== "completed" || run.kind === "mod16") return c.json({ error: "build_required" }, 409);
+    const name = run.spec.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 64).replace(/^-|-$/g, "");
+    c.header("Content-Disposition", `attachment; filename="${name || "game-forge"}.html"`);
+    return c.html(exportGame(run.spec));
   });
 
   app.get("/api/runs/:id/export/blender.py", (c) => {

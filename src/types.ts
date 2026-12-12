@@ -2,7 +2,8 @@ export type GameGenre =
   | "cyber_drift"
   | "asteroid_siege"
   | "citadel_defense"
-  | "abyssal_run";
+  | "abyssal_run"
+  | "pirate_voyage";
 
 export type DepartmentId = "world" | "assets" | "physics" | "audio" | "qa";
 
@@ -68,7 +69,7 @@ export interface WorldSpec {
 
 export interface HeroAssetSpec {
   name: string;
-  shape: "cyber_wedge" | "mars_rover" | "citadel_drone" | "abyssal_sub";
+  shape: "cyber_wedge" | "mars_rover" | "citadel_drone" | "abyssal_sub" | "sailing_ship";
   body_color: string;
   accent_color: string;
   emissive_color: string;
@@ -81,7 +82,7 @@ export interface HeroAssetSpec {
 export interface EnemyArchetypeSpec {
   id: string;
   name: string;
-  shape: "interceptor" | "heavy_tank" | "crystal_drone" | "golem" | "airship" | "leviathan_drone";
+  shape: "interceptor" | "heavy_tank" | "crystal_drone" | "golem" | "airship" | "leviathan_drone" | "corsair";
   body_color: string;
   emissive_color: string;
   scale: number;
@@ -102,7 +103,7 @@ export interface BossAssetSpec {
 
 export interface CollectibleSpec {
   name: string;
-  shape: "ring" | "orb" | "crystal" | "relic";
+  shape: "ring" | "orb" | "crystal" | "relic" | "chest";
   color: string;
   emissive_color: string;
   value: number;
@@ -220,6 +221,12 @@ export interface CompiledGameSpec {
   audio: AudioVfxSpec;
   qa: QaSummarySpec;
   mod_history: ModHistoryEntry[];
+  voyage?: {
+    swell: number;
+    treasure_spacing: number;
+    kraken?: boolean;
+    rivals: number;
+  };
 }
 
 export interface AgentTaskRecord {

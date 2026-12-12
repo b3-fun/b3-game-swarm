@@ -1,0 +1,299 @@
+import { mountGame, standaloneGame } from "./runner.js";
+
+const $ = id => document.getElementById(id);
+const create = (tag, label, className = "") => {
+  const node = document.createElement(tag);
+  node.textContent = label;
+  node.className = className;
+  return node;
+};
+const prompts = {
+  orbit: "Build a space golf game. Bend the ball around a planet to reach the flag.",
+  pairs: "Make a memory game with six pairs of illustrated flower cards.",
+  sea: "Sail a pirate ship through tropical islands. Dodge rival ships and collect floating treasure chests.",
+};
+const storageKey = "forge.games.v1";
+let busy = false, offline = false, player, current, studio, thread = null;
+
+function history() {
+  try {
+    const data = JSON.parse(localStorage.getItem(storageKey));
+    return Array.isArray(data) ? data.slice(0, 8) : [];
+  } catch { return []; }
+}
+function remember() {
+  const entries = [thread, ...history().filter(t => t.id !== thread.id)].slice(0, 8);
+  try { localStorage.setItem(storageKey, JSON.stringify(entries)); }
+  catch { $("note").textContent = "Browser storage unavailable. Save your game before leaving."; }
+}
+function updateForm() {
+  $("send").disabled = busy || !$("idea").value.trim();
+  $("engine").disabled = busy || !!current;
+  for (const id of ["home","recent","fresh"]) $(id).disabled = busy;
+  document.querySelectorAll(".version").forEach(b => b.disabled = busy);
+  $("idea").placeholder = current ? "What would you change?" : "Describe a game, its rules and how it should look…";
+  $("idea").maxLength = current?.three ? 300 : $("engine").value === "swarm" ? 420 : 1600;
+  $("note").textContent = $("engine").value === "swarm"
+    ? current ? "Edit colors, speed, difficulty or weather." : "Pirate ship, drift race, Mars rover, fortress or submarine."
+    : offline ? "Offline preview · Try space golf, flower memory or a pirate ship." : "";
+}
+function progress(label = "") {
+  busy = !!label;
+  $("progress").textContent = label;
+  $("progress").hidden = !label;
+  $("suggestions").hidden = busy || !current;
+  updateForm();
+}
+function say(text, className = "") {
+  const el = create("div", text, "turn " + className);
+  $("messages").append(el);
+  $("messages").scrollTop = $("messages").scrollHeight;
+  return el;
+}
+function activate() {
+  document.body.classList.add("active");
+  $("work").hidden = false;
+  thread ??= { id: crypto.randomUUID(), versions: [] };
+}
+function fresh() {
+  if (busy) return;
+  player?.stop();
+  player = current = studio = thread = null;
+  $("mount").replaceChildren();
+  $("stage").classList.remove("three");
+  document.body.classList.remove("active");
+  $("work").hidden = true;
+  $("messages").replaceChildren();
+  $("hint").textContent = $("idea").value = "";
+  $("game-title").textContent = "New game";
+  $("engine").value = "auto";
+  for (const id of ["source","restart","save"]) $(id).hidden = true;
+  progress();
+  $("idea").focus();
+}
+function fail(message, retry) {
+  progress();
+  say(message, "error");
+  if (!current) {
+    $("game-title").textContent = "Try again";
+    $("hint").textContent = message;
+    $("suggestions").hidden = false;
+    $("suggestions").replaceChildren();
+    suggestions(["Try a sample"], fresh);
+  }
+  if (retry && !$("idea").value) $("idea").value = retry;
+  updateForm();
+}
+function suggestions(options, action) {
+  for (const label of options) {
+    const button = create("button", label);
+    button.onclick = () => action(label);
+    $("suggestions").append(button);
+  }
+}
+function record(v) {
+  thread.versions.push(v);
+  thread.versions = thread.versions.slice(-8);
+  thread.title = v.title;
+  remember();
+  describe(v);
+}
+function describe(v) {
+  const turn = say("");
+  turn.append(create("b", v.title), document.createTextNode(v.message));
+  if (v.steps?.length) {
+    const details = create("details", "");
+    details.append(create("summary", "Build details"));
+    for (const s of v.steps) details.append(create("p", s.role + " · " + s.summary));
+    turn.append(details);
+  }
+  if (!v.three) {
+    const button = create("button", "Play version " + v.version, "version");
+    button.onclick = () => {
+      if (busy) return;
+      show(v);
+      $("note").textContent = "Editing version " + v.version;
+    };
+    turn.append(button);
+  }
+  $("messages").scrollTop = $("messages").scrollHeight;
+}
+function show(v) {
+  current = v;
+  $("engine").value = v.three ? "swarm" : "canvas";
+  $("game-title").textContent = v.title;
+  $("hint").textContent = v.controls || "";
+  for (const id of ["source","restart","save"]) $(id).hidden = !!v.three;
+  $("suggestions").replaceChildren();
+  suggestions(v.three ? ["Make it faster", "Turn the sky orange"] : ["Make it harder", "Use a blue palette"], label => {
+    $("idea").value = label;
+    $("idea").focus();
+    updateForm();
+  });
+  progress();
+  if (v.three) return;
+  player?.stop();
+  $("stage").classList.remove("three");
+  player = mountGame($("mount"), v.code, {
+    onError: message => {
+      if (current !== v) return;
+      $("hint").textContent = "This version couldn’t run. Try an edit or open an earlier version.";
+      say("Player stopped. " + message, "error");
+      if (!$("idea").value) $("idea").value = "Fix this runtime error and keep the rules: " + message;
+      updateForm();
+    },
+  });
+}
+async function fetchGame(url, options = {}) {
+  const res = await fetch(url, { ...options, signal: AbortSignal.timeout(100000) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.detail || "Build unavailable. Try again shortly.");
+  return data;
+}
+function openStudio() {
+  if (studio?.studio) return Promise.resolve(studio.studio);
+  $("stage").classList.add("three");
+  const frame = document.createElement("iframe");
+  frame.title = "3D studio";
+  frame.src = "/studio?embedded=1";
+  frame.allowFullscreen = true;
+  studio = frame;
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("The 3D studio didn’t load. Try Canvas.")), 22000);
+    frame.addEventListener("forge-event", e => {
+      clearTimeout(timeout);
+      if (e.detail.type === "ready") resolve(frame.studio);
+      else reject(new Error(e.detail.message));
+    }, { once:true });
+    $("mount").replaceChildren(frame);
+  });
+}
+async function runStudio(action, prompt) {
+  const api = await openStudio();
+  const frame = studio;
+  return new Promise((resolve, reject) => {
+    const finish = e => {
+      clearTimeout(timeout);
+      if (e.detail.type === "error") reject(new Error(e.detail.message));
+      else resolve(e.detail);
+    };
+    const timeout = setTimeout(() => {
+      frame.removeEventListener("forge-event", finish);
+      reject(new Error("The connection timed out. Check 3D studio history for this run."));
+    }, 210000);
+    frame.addEventListener("forge-event", finish, { once:true });
+    api[action](prompt);
+  });
+}
+
+async function submit(prompt, sample) {
+  if (!prompt || busy) return;
+  activate();
+  say(prompt, "me");
+  $("idea").value = "";
+  // Auto only enters the 3D studio for an unambiguous sailing request.
+  const pirate = /^(?:(?:make|create|build|give|generate)(?: me)? )?(?:a )?(?:3d )?pirate(?: ship| sailing| voyage)?(?: game| simulator)?[.!]?$/i.test(prompt);
+  const three = current?.three ?? (sample === "sea" || $("engine").value === "swarm" || ($("engine").value === "auto" && pirate));
+  progress(sample ? "Opening example…" : current ? "Updating your game…" : "Building your game…");
+  try {
+    if (three) {
+      await openStudio();
+      const v = {three:true, prompt, title:"Corsair Cove", message:"Playable example. Edit it to build your own version.", controls:"Choose Play to steer. Use the arrows to sail and Space for a burst of wind."};
+      if (!sample) {
+        if (current && !current.id) {
+          progress("Building the base game…");
+          const base = await runStudio("build", current.prompt);
+          current = {...current,...base};
+          progress("Applying your change…");
+        }
+        const result = await runStudio(current?.id ? "edit" : "build", prompt);
+        Object.assign(v, result, {message:result.message || "Ready to play. Inspect the crew in the 3D studio."});
+      }
+      show(v);
+      record(v);
+    } else {
+      const result = sample ? await fetchGame("/api/example/" + sample) : await fetchGame("/api/create", {
+        method:"POST", headers:{"content-type":"application/json"},
+        body:JSON.stringify({prompt, previous:current?.code}),
+      });
+      const version = (thread.versions.at(-1)?.version || 0) + 1;
+      const message = sample ? "Playable example. Try changing the rules or colors." :
+        current ? "Updated from version " + current.version + "." : "Ready to play.";
+      const v = {...result, prompt, version, message};
+      show(v);
+      record(v);
+    }
+  } catch (error) {
+    if (!current) {
+      studio = null;
+      $("mount").replaceChildren();
+      $("stage").classList.remove("three");
+      if (three) $("engine").value = "canvas";
+    }
+    fail(error.message, prompt);
+  }
+}
+
+function modal(title) {
+  $("modal-title").textContent = title;
+  $("content").replaceChildren();
+  $("modal").showModal();
+  return $("content");
+}
+$("recent").onclick = () => {
+  const list = modal("Recent games on this device");
+  for (const entry of history()) {
+    const button = create("button",entry.title,"saved");
+    button.append(create("span",entry.versions.at(-1).three ? "3D swarm" : "Canvas"));
+    list.append(button);
+    button.onclick = async () => {
+      $("modal").close();
+      fresh();
+      activate();
+      thread = entry;
+      for (const v of entry.versions) { say(v.prompt, "me"); describe(v); }
+      const v = entry.versions.at(-1);
+      if (v.three) {
+        progress("Opening game…");
+        try {
+          const api = await openStudio();
+          if (v.id) await api.load(v.id);
+        } catch (e) { fail(e.message); return; }
+      }
+      show(v);
+    };
+  }
+  if (!list.childElementCount) list.append(create("p","Your last eight games will appear here."));
+};
+$("close").onclick = () => $("modal").close();
+$("home").onclick = $("fresh").onclick = fresh;
+$("source").onclick = () => modal("Game code").append(create("pre",current.code));
+$("restart").onclick = () => player?.restart();
+$("save").onclick = () => {
+  const html = standaloneGame(current.code, current.title, current.controls);
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([html], {type:"text/html"}));
+  link.download = (current.title.toLowerCase().replace(/[^a-z0-9]+/g,"-") || "game") + ".html";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 15000);
+};
+$("expand").hidden = !document.fullscreenEnabled;
+$("expand").onclick = () => $("stage").requestFullscreen().catch(() => {});
+$("idea").oninput = $("engine").onchange = updateForm;
+$("idea").onkeydown = e => {
+  if (e.key === "Enter" && !e.isComposing && !e.shiftKey && !busy && matchMedia("(pointer:fine)").matches) {
+    e.preventDefault();
+    $("composer").requestSubmit();
+  }
+};
+$("composer").onsubmit = e => { e.preventDefault(); void submit($("idea").value.trim()); };
+for (const el of document.querySelectorAll("[data-example]")) {
+  el.onclick = () => submit(prompts[el.dataset.example],el.dataset.example);
+}
+updateForm();
+fetch("/healthz").then(r => r.json()).then(data => {
+  offline = data.demo_mode;
+  $("mode").textContent = offline ? "Offline" : "";
+  $("mode").hidden = !offline;
+  updateForm();
+}).catch(() => { $("mode").textContent = "Disconnected"; });

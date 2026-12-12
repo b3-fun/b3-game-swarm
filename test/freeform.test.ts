@@ -1,0 +1,208 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { Hono } from "hono";
+import { loadConfig } from "../src/config.ts";
+import { registerFreeform, type FreeformGame } from "../src/freeform.ts";
+
+type Call = { max_tokens: number; messages: Array<{ role: string; content: string }> };
+
+function setup(t: TestContext, reply: (call: Call, count: number) => Response | Promise<Response>, demo = false) {
+  const app = new Hono();
+  const calls: Call[] = [];
+  const config = loadConfig({
+    B3IQ_API_URL: "https://test.invalid", B3IQ_API_KEY: "mock-provider-key",
+    DEMO_MODE: demo ? "1" : "0", INFER_CONCURRENCY: "1",
+  }, []);
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://test.invalid/v1/infer/chat/completions");
+    const body = JSON.parse(String(init.body));
+    calls.push(body);
+    return reply(body, calls.length);
+  });
+  registerFreeform(app, config);
+  const post = (body: unknown) => app.request("/api/create", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  return { app, calls, post };
+}
+
+function completion(content: string, tokens = 300) {
+  return Response.json({ choices: [{ message: { content } }], usage: { completion_tokens: tokens } });
+}
+
+const snake = `let snake = [[10,8]], elapsed = 0, dx=1, dy=0, apple=[14,8];
+return function(dt,input) {
+  elapsed += dt;
+  if (input.tap) [dx,dy] = [-dy,dx];
+  if (elapsed >= .1) {
+    elapsed = 0;
+    const [x,y] = snake[0], next = [(x+dx+32)%32,(y+dy+18)%18];
+    snake.unshift(next);
+    if (next[0] === apple[0] && next[1] === apple[1]) apple = [(apple[0]+3)%32,(apple[1]+1)%18];
+    else snake.pop();
+  }
+  ctx.fillStyle = "#1b2b36"; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle = "#2ace90";
+  for (const [x,y] of snake) ctx.fillRect(x*30,y*30,29,29);
+  ctx.fillStyle = "#ef5545"; ctx.fillRect(apple[0]*30,apple[1]*30,29,29);
+};`;
+const draft = "// Title: Orchard\n// Controls: Tap to turn and eat apples.\n" + snake;
+
+test("build snake uses a real completion-shaped response and sends exact code for a revision", async t => {
+  const revised = snake.replace("#2ace90", "#3875fb");
+  const { post, calls } = setup(t, (_, n) => completion(n === 1
+    ? "```javascript\n" + draft + "\n```"
+    : JSON.stringify({ title: "Blue Orchard", controls: "Tap to turn", code: revised })));
+  const first = await post({ prompt: "build snake" });
+  assert.equal(first.status, 200);
+  assert.match(first.headers.get("cache-control")!, /no-store/);
+  const game = await first.json() as FreeformGame;
+  assert.equal(game.mode, "live");
+  assert.equal(game.title, "Orchard");
+  assert.match(game.controls, /Tap/);
+  assert.equal(game.code, snake);
+  assert.equal(calls[0].max_tokens, 4096);
+  assert.deepEqual(JSON.parse(calls[0].messages[1].content), { prompt: "build snake" });
+  const change = { prompt: "make it blue", previous: game.code };
+  const updated = await (await post(change)).json() as FreeformGame;
+  assert.equal(updated.code, revised);
+  assert.deepEqual(JSON.parse(calls[1].messages[1].content), change);
+  assert.ok(!JSON.stringify(calls).includes("mock-provider-key"));
+  assert.ok(!JSON.stringify(game).includes("mock-provider-key"));
+});
+
+test("checks syntax without executing the factory and repairs a truncated draft once", async t => {
+  const inert = draft.replace("let snake", 'throw Error("must never run");\nlet snake');
+  const { post, calls } = setup(t, (_, n) => n === 1 ? completion(draft.slice(0,-30), 4096) : completion(inert));
+  const res = await post({ prompt: "an orchard maze" });
+  assert.equal(res.status, 200);
+  const game = await res.json() as FreeformGame;
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].messages.at(-1)!.content, /Shorten/);
+  assert.ok(game.steps.some(s => s.role === "Revision"));
+  assert.match(game.code, /must never run/);
+});
+
+test("rejects non-frames, broken syntax, DOM, missing headers and empty replies without substituting a game", async t => {
+  let bad = "";
+  const { post, calls } = setup(t, () => completion(bad));
+  for (bad of [
+    draft.replace("return function", "function frame"),
+    draft.replace("let snake", "const = ; let snake"),
+    draft.replace("let snake", "document.body.style = ''; let snake"),
+    draft.replace("let snake", "return 42; let snake"),
+    draft.replace("input.tap", "false"),
+    "<html><body>not a game</body></html>",
+    "",
+  ]) {
+    const res = await post({ prompt: "make a game" });
+    assert.equal(res.status, 502);
+    assert.equal((await res.json() as { error: string }).error, "invalid_game");
+  }
+  assert.equal(calls.length, 14);
+  assert.equal((await post({ prompt: "try again" })).status, 502);
+  assert.equal((await post({ prompt: "over quota" })).status, 429);
+  assert.equal(calls.length, 16);
+});
+
+test("rejects bad requests before inference, and never echoes provider errors or a secret", async t => {
+  const { app, post, calls } = setup(t, () => new Response("private upstream error", { status: 403 }));
+  for (const body of [null, {}, { prompt: " " }, { prompt: "a".repeat(1601) }, { prompt: "x", previous: {} }]) {
+    assert.equal((await post(body)).status, 400);
+  }
+  assert.equal((await post({ prompt: "game", previous: "<html>" })).status, 400);
+  assert.equal((await post({ prompt: "game", previous: "x".repeat(16_385) })).status, 413);
+  assert.equal((await post({ prompt: "x".repeat(42_000) })).status, 413);
+  assert.equal((await app.request("/api/create", { method: "POST", body: "{}" })).status, 415);
+  assert.equal(calls.length, 0);
+  const result = await post({ prompt: "a private idea" });
+  assert.equal(result.status, 502);
+  assert.doesNotMatch(await result.text(), /private|mock-provider-key/);
+  assert.equal(calls.length, 1);
+});
+
+test("bounds concurrent requests, releases slots and stops on explicit refusals", async t => {
+  const start = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  const { post, calls } = setup(t, async (_, n) => {
+    if (n > 1) return completion("DECLINE");
+    start.resolve();
+    await hold.promise;
+    return completion(draft);
+  });
+  const a = post({ prompt: "first" });
+  await start.promise;
+  const busy = await post({ prompt: "second" });
+  assert.equal(busy.status, 429);
+  assert.ok(busy.headers.has("retry-after"));
+  hold.resolve();
+  assert.equal((await a).status, 200);
+  assert.equal((await post({ prompt: "third" })).status, 422);
+  assert.equal(calls.length, 2);
+});
+
+test("demo uses only local supported games and explicit revisions", async t => {
+  const { post, calls } = setup(t, () => { throw Error("unexpected inference"); }, true);
+  for (const [prompt, title, revision] of [
+    ["space golf", "Orbit Club", "make it harder"],
+    ["flower memory", "Field Notes", "make the cards blue"],
+  ]) {
+    const initial = await (await post({ prompt })).json() as FreeformGame;
+    assert.equal(initial.title, title);
+    assert.equal(initial.mode, "demo");
+    const edited = await (await post({ prompt: revision, previous: initial.code })).json() as FreeformGame;
+    assert.equal(edited.title, title);
+    assert.notEqual(initial.code, edited.code);
+  }
+  assert.equal((await post({ prompt: "build snake" })).status, 422);
+  assert.equal(calls.length, 0);
+});
+
+test("requests targeted repairs for unreachable restart, stuck movement and hidden actors", async t => {
+  let broken = "";
+  const { post, calls } = setup(t, (_, n) => completion(n % 2 ? broken : draft));
+  for (const [mistake, diagnosis] of [
+    ['if (!playing) { ctx.fillText("Tap to restart", 10, 30); return; }', /end screen/],
+    ["player.x = input.x; if (input.keys.KeyA) player.x -= dt * 100;", /idle pointer/],
+    ["paintTargets(); drawScenery();", /background layer/],
+  ] as const) {
+    broken = draft.replace("elapsed += dt;", mistake);
+    const res = await post({ prompt: "revise this game", previous: broken.slice(broken.indexOf("let snake")) });
+    assert.equal(res.status, 200);
+    assert.match(calls.at(-1)!.messages.at(-1)!.content, diagnosis);
+    assert.equal((await res.json() as FreeformGame).code, snake);
+  }
+  assert.equal(calls.length, 6);
+});
+
+test("accepts reset before exit and independent pointer and keyboard controls on first pass", async t => {
+  const ok = draft.replace("elapsed += dt;", `
+    if (!playing) {
+      if (input.tap) reset();
+      ctx.fillText("Tap to restart", 10, 30);
+      return;
+    }
+    cursor.x = input.x;
+    if (input.keys.KeyA) player.x -= 100 * dt;
+    drawBackground();
+    drawPlayer();`);
+  const { post, calls } = setup(t, () => completion(ok));
+  assert.equal((await post({prompt: "a keyboard and mouse game"})).status, 200);
+  assert.equal(calls.length, 1);
+});
+
+test("an omitted elapsed tick is supplied once for a declared spawn clock", async t => {
+  const stalled = draft.replace("elapsed += dt;", "").replace("elapsed = 0;","");
+  const { post } = setup(t, () => completion(stalled));
+  const res = await post({prompt:"build snake"});
+  const game = await res.json() as FreeformGame;
+  assert.equal(game.code.match(/elapsed \+= dt;/g)?.length, 1);
+});
+
+test("a draft that resets all state inside every frame must be revised", async t => {
+  const stalled = draft.replace(/let snake.*\nreturn function\(dt,input\) \{/, "return function(dt,input) { let snake = [], elapsed = 0;");
+  const { calls, post } = setup(t, (_, n) => completion(n === 1 ? stalled : draft));
+  const res = await post({ prompt:"build snake" });
+  assert.equal(calls.length, 2);
+  assert.equal((await res.json() as FreeformGame).code, snake);
+});

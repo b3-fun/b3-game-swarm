@@ -1,6 +1,6 @@
-<p align="center">
-  <img src="./assets/hero-banner.png" alt="Game Forge Swarm on B3IQ" width="880" />
-</p>
+# Game Forge
+
+Describe a game, play it and ask for a change. Start with a blank prompt or open a pirate voyage, a round of space golf or a flower memory game. Opening an example starts no agent jobs.
 
 <p align="center">
   <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-game-swarm">
@@ -16,84 +16,37 @@
       <source media="(prefers-color-scheme: light)" srcset="./assets/try-live-demo-light.svg">
       <img alt="Try Live Demo" src="./assets/try-live-demo-dark.svg" height="38">
     </picture>
-  </a>
-</p>
+  </a></p>
 
-<p align="center">
-  <a href="https://game-swarm.b3iq.app"><b>Live App</b></a> &middot;
-  <a href="#live-walkthrough">Demo</a> &middot;
-  <a href="#architecture">Architecture</a> &middot;
-  <a href="#b3iq-vs-diy-stack">B3IQ vs. DIY</a> &middot;
-  <a href="#quickstart">Quickstart</a> &middot;
-  <a href="https://b3iq.org/platform/templates">All Templates</a>
-</p>
+[![Game Forge prompt and three playable examples](./assets/preview.png)](https://game-swarm.b3iq.app)
 
-40 live AI studio agents across 41 real Firecracker microVMs (`60 AAA` mode uses 61 VMs) sculpt, sound-score, and playtest a 60fps Three.js 3D WebGL game in ~5 seconds for `$0.003`. Includes 8 isolated Python QA bots (4,000 physics ticks, 0 crashes), 16-agent Live Mod hot-patching in ~1.6s, and `.GLB` / Blender 4.x `.py` export.
+## Try a game
 
-<p align="center">
-  <img src="./assets/preview.png" alt="Game Forge Swarm on B3IQ — 40 AI agents building a playable 60fps 3D WebGL game across 41 Firecracker microVMs" width="880" />
-</p>
+- **Canvas** generates a small browser game from your idea. Try “Catch falling apples in a wicker basket. Lose after three misses.” Follow up with “Add a golden apple worth five points.” Play any saved version or open **Code** to inspect it.
+- **3D swarm** builds a sailing, racing, rover, defense or submarine game. Try “Make a pirate ship game”, then “Give the ship red sails, rough seas and more treasure.” Inspect a crew member to see its contribution. The [full 3D studio](https://game-swarm.b3iq.app/studio) also lets you pick a 40 or 60 agent crew.
+- **Auto** uses Canvas for open-ended requests and the 3D builder for simple pirate ship requests. Choose Canvas explicitly for another interpretation.
 
-## Live Walkthrough
+**Save game** downloads a standalone HTML player. Use a recent browser with OffscreenCanvas for Canvas or WebGL 2 for 3D. **Recent** lists up to eight games in this browser. Canvas revisions are local and selecting an earlier version lets you build from that version. 3D builds are shared on the default public service and edits update the saved build.
 
-<p align="center">
-  <img src="./assets/demo.gif" alt="Game Forge Swarm animated walkthrough on game-swarm.b3iq.app" width="880" />
-</p>
+## Run locally
 
-<p align="center"><em>Progressive 3D assembly across 41 Firecracker VMs, 60fps gameplay, and 16-agent Live Mod morphing on game-swarm.b3iq.app.</em></p>
+Use Node.js 24 and run
 
-## Architecture
-
-<p align="center">
-  <img src="./assets/architecture.png" alt="Game Forge Swarm B3IQ architecture" width="880" />
-</p>
-
-<p align="center"><em>4×10 pipelined COW waves keep peak concurrency ≤11 VMs while running 40 inferences and 8 isolated physics playtests.</em></p>
-
-## B3IQ vs. DIY Stack
-
-<p align="center">
-  <img src="./assets/stack-comparison.png" alt="B3IQ vs. DIY Stack — Game Forge Swarm" width="880" />
-</p>
-
-<p align="center"><em>Live measured timings on <a href="https://game-swarm.b3iq.app"><code>game-swarm.b3iq.app</code></a> vs estimated stitched cloud baselines. Full benchmark suite and raw JSON in <a href="https://github.com/b3-fun/b3-platform-benchmarks">b3-fun/b3-platform-benchmarks</a>.</em></p>
-
-<details>
-<summary><strong>View measured swarm vs. legacy cloud breakdown</strong></summary>
-
-<br/>
-
-| Workload | B3IQ Unified (`1 b3iq.yaml`) | Legacy Neocloud Est. (4 clouds · 4 keys) | Advantage |
-| :--- | :--- | :--- | :--- |
-| **40-agent playable 3D build** | **`4.2 – 6.6 s` · `$0.0029`** (`41/41` VMs cleaned) | ~4m 20s (`260 s`) · ~$1.45 | **40× – 63× faster · ~500× cheaper** |
-| **16-agent Live Mod hot-patch** | **`1.6 – 4.3 s` · `$0.0008`** (`17/17` VMs cleaned) | ~1m 50s · ~$0.58 | **25× – 68× faster** |
-| **Automated QA playtest** | **8/8 `egress: deny` VMs · 4,000 ticks · 0 crashes** | External runner setup | Verified before playable |
-
-</details>
-
-## Quickstart
-
-```bash
-# Deploy directly from GitHub on B3IQ (zero secrets required)
-npx b3iq deploy https://github.com/b3-fun/b3-game-swarm
-
-# Local tests & offline demo
-npm install && npm run typecheck && npm test
-DEMO_MODE=1 npm start   # http://localhost:8000
+```sh
+npm ci
+npm run typecheck
+npm test
+HOST=127.0.0.1 DATA_DIR=./data/demo npm run demo
 ```
 
-<details>
-<summary><strong>Departments, 4 genres, Live Mod & API</strong></summary>
+Open [localhost:8000](http://127.0.0.1:8000). Demo mode supports the included examples, simple color and difficulty edits, and simulated 3D builds. Custom Canvas generation requires live inference.
 
-<br/>
+## Run on B3IQ
 
-- **5 studio departments (40 Studio / 60 AAA):** World & Terrain (`8/12`), 3D Asset Sculptors (`10/16`), Gameplay & Physics (`8/12`), Procedural Web Audio & VFX (`6/8`), and Automated QA Playtest Bots (`8/12`, 500 ticks each inside `egress: deny` VMs).
-- **4 playable 3D genres (local Three.js, zero CDN):** Neon Tokyo Cyber-Drift, Mars Rover Asteroid Siege, Skyline Citadel Defense, Abyssal Sub Treasure Run — with AI Autopilot and instant `WASD`/Arrow/`Space` takeover.
-- **Live Mod & 3D export:** Hot-patch sky, weather, speed, gravity, and boss scale across 17 VMs (`POST /api/runs/:id/mod`) or export `.GLB` and runnable Blender `bpy` scripts (`GET /api/runs/:id/export/blender.py`).
-- **Endpoints:** `GET /healthz`, `GET /api/meta`, `POST /api/runs`, `GET /api/runs/:id/events` (SSE), `POST /api/runs/:id/mod`, `GET /api/runs/:id/spec.json`, `POST /api/eval`.
+Deploy [b3iq.yaml](./b3iq.yaml) using the button above or run `b3iq apply` from a signed-in CLI. The service uses B3IQ inference and a builder sandbox. SQLite 3D history persists on the studio volume mounted at `/data`. For a local live server set `B3IQ_API_URL` and `B3IQ_API_KEY` in the environment, unset `DEMO_MODE` and run `HOST=127.0.0.1 DATA_DIR=./data/live npm start`.
 
-</details>
+- `POST /api/create` accepts a JSON `prompt` and optional `previous` Canvas source. The service checks a draft and can request one revision. Generated code runs in a dedicated browser worker inside a sandboxed frame. Review generated code and test the rules before sharing.
+- `POST /api/runs` starts a 3D build. Follow `GET /api/runs/:id/events` or send a `mod_prompt` to `POST /api/runs/:id/mod` to revise it. Open `GET /api/runs/:id/export/game.html` to export the current game.
+- Live builds and edits consume credits. The default port is public. Use public prompts, set spending limits and restrict access for private deployments.
 
----
-
-Apache-2.0 · Built on [B3IQ](https://b3iq.org) · [Browse all templates](https://b3iq.org/platform/templates)
+[Apache 2.0](./LICENSE) · [B3IQ templates](https://b3iq.org/platform/templates)

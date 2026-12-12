@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Game Forge Swarm — 40 AI Agents Build a Playable 3D Game in ~5s on B3IQ</title>
+    <title>Game Forge — Build and play 3D games on B3IQ</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="stylesheet" href="/b3iq-ui.css" />
     <link rel="stylesheet" href="/styles.css" />
@@ -22,24 +22,24 @@
       <header class="gf-topbar b3-card">
         <div class="b3-topbar-left">
           <div class="gf-brand">
-            <span class="gf-logo" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
-                <path d="M12 3L20 7.5V16.5L12 21L4 16.5V7.5L12 3Z" />
-                <path d="M12 3V12M12 12L20 7.5M12 12L4 7.5" />
+            <span class="b3-brand-mark b3-product gf-logo" aria-hidden="true">
+              <svg viewBox="0 0 32 32" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 4 27 10v12l-11 6-11-6V10z M5 10l11 6 11-6M16 16v12 M10 7.3l11 6" />
+                <path class="signal" stroke-width="2.45" d="M20 20l3-1.7" />
               </svg>
             </span>
             <div class="gf-brand-text">
-              <span class="gf-brand-name">Game Forge Swarm</span>
-              <span class="gf-brand-sub" id="topbar-sub">40 AI Agents · 41 Firecracker VMs</span>
+              <span class="gf-brand-name">Game Forge</span>
+              <span class="gf-brand-sub" id="topbar-sub">3D studio</span>
             </div>
           </div>
           <span class="b3-vdiv" aria-hidden="true"></span>
           <div class="b3-seg" role="tablist" aria-label="Swarm Size">
             <button type="button" id="mode-40" class="active" aria-selected="true" data-swarm-size="40">
-              40 Studio
+              40 agents
             </button>
             <button type="button" id="mode-60" aria-selected="false" data-swarm-size="60">
-              60 AAA
+              60 agents
             </button>
           </div>
         </div>
@@ -47,12 +47,12 @@
         <div class="b3-topbar-right">
           <span class="b3-status-inline" id="live-status" data-tone="live">
             <span class="b3-live-dot"></span>
-            <span id="live-status-text">Live · b3os/default · 0 active VMs</span>
+            <span id="live-status-text">Connecting…</span>
           </span>
           <span class="b3-vdiv" aria-hidden="true"></span>
           <label class="gf-history-wrap" aria-label="Switch saved game build">
             <select id="history-select" class="gf-select">
-              <option value="">Saved Builds…</option>
+              <option value="">Saved builds</option>
             </select>
           </label>
           <button
@@ -85,24 +85,25 @@
               <polyline points="2 12 12 17 22 12" />
             </svg>
             <input
-              id="prompt-input"
+              id="prompt-input" aria-label="Describe your game"
               type="text"
               maxlength="420"
               autocomplete="off"
-              placeholder="Describe any playable 3D game — e.g., Neon Tokyo hovercar drift racer in cyberpunk rain..."
+              placeholder="Try sailing, racing, space survival, tower defense or diving"
             />
           </div>
           <button type="submit" id="build-btn" class="b3-btn b3-btn-brand gf-build-cta">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
             </svg>
-            <span id="build-btn-label">Build 3D Game (40 Agents)</span>
+            <span id="build-btn-label">Build game</span>
           </button>
         </form>
 
+        <p id="build-feedback" role="alert" hidden></p>
         <div class="gf-presets-row">
-          <div class="gf-preset-list" id="preset-list" role="group" aria-label="One-click 3D game presets"></div>
-          <div class="gf-kpi-inline tabular-nums" id="kpi-inline">
+          <div class="gf-preset-list" id="preset-list" role="group" aria-label="Playable examples"></div>
+          <div class="gf-kpi-inline tabular-nums" id="kpi-inline" hidden>
             <span class="gf-kpi-chip"><strong id="kpi-time">—</strong> wall</span>
             <span class="gf-kpi-chip"><strong id="kpi-vms">—</strong> VMs</span>
             <span class="gf-kpi-chip"><strong id="kpi-cost">—</strong> cost</span>
@@ -116,30 +117,60 @@
         <!-- Left Column: Full-Bleed 60fps 3D WebGL Viewport + Live Mod Bar -->
         <div class="gf-stage-col">
           <section class="gf-viewport-card b3-card">
-            <div class="gf-canvas-wrap">
-              <canvas id="game-canvas" aria-label="Interactive 60fps 3D WebGL game viewport"></canvas>
-
-              <!-- Top-Left In-Canvas Game HUD -->
-              <div class="gf-hud-tl">
+            <div class="gf-playbar b3-panel-head">
                 <div class="gf-hud-title-row">
-                  <span class="gf-hud-title" id="hud-title">Game Forge Swarm</span>
-                  <span class="gf-hud-genre" id="hud-genre">3D WebGL Studio</span>
+                  <span class="gf-hud-title" id="hud-title">Studio preview</span><span class="b3-pill" data-tone="quiet" id="sample-badge" hidden>Example</span>
+                  <span class="gf-hud-genre" id="hud-genre">Choose a game</span>
                 </div>
+              <div class="gf-hud-tr" id="play-controls" hidden>
+                <button type="button" id="autopilot-btn" class="b3-btn b3-btn-brand" data-size="sm" title="Toggle AI Autopilot vs Manual WASD control">
+                  <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
+                  <span id="autopilot-label">Play</span>
+                </button>
+                <button type="button" id="sound-btn" class="b3-btn b3-btn-raised" data-size="sm" title="Toggle procedural Web Audio synth music & SFX">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                    <path id="sound-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" hidden />
+                    <line id="sound-mute-x" x1="22" y1="9" x2="16" y2="15" />
+                  </svg>
+                  <span id="sound-label">Sound off</span>
+                </button>
+                <button type="button" id="camera-btn" class="b3-btn b3-btn-raised" data-size="sm" title="Switch chase / tactical camera">
+                  <span id="camera-label">Chase</span>
+                </button>
+                <button type="button" id="restart-btn" class="b3-btn b3-btn-raised" data-size="sm" title="Restart round" aria-label="Restart round">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="23 4 23 10 17 10" />
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+                  </svg>
+                </button>
+                <a id="save-game" class="b3-btn b3-btn-raised" data-size="sm" title="Download a standalone HTML file with your current changes. Play offline." download>
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+                  Save game
+                </a>
+              </div>
+
+            </div>
+            <div class="gf-canvas-wrap">
+              <canvas id="game-canvas" tabindex="0" aria-label="Playable 3D scene. Move with arrow keys. Use space for the special action."></canvas>
+
+              <!-- Game score and encounter feedback -->
+              <div class="gf-hud-tl" id="game-score" hidden>
                 <div class="gf-hud-stats tabular-nums">
                   <div class="gf-hud-stat">
-                    <span>SCORE</span>
+                    <span>Score</span>
                     <strong id="hud-score">0</strong>
                   </div>
                   <div class="gf-hud-stat">
-                    <span>COMBO</span>
+                    <span id="combo-label">Combo</span>
                     <strong id="hud-combo">×1</strong>
                   </div>
                   <div class="gf-hud-stat">
-                    <span>WAVE</span>
+                    <span>Wave</span>
                     <strong id="hud-wave">1</strong>
                   </div>
                   <div class="gf-hud-stat gf-hud-shield">
-                    <span>SHIELD</span>
+                    <span>Shield</span>
                     <div class="gf-shield-track"><div class="gf-shield-fill" id="hud-shield-fill"></div></div>
                   </div>
                 </div>
@@ -147,31 +178,6 @@
                   <span id="hud-boss-name">BOSS</span>
                   <div class="gf-boss-track"><div class="gf-boss-fill" id="hud-boss-fill"></div></div>
                 </div>
-              </div>
-
-              <!-- Top-Right In-Canvas Controls -->
-              <div class="gf-hud-tr">
-                <button type="button" id="autopilot-btn" class="gf-hud-btn active" title="Toggle AI Autopilot vs Manual WASD control">
-                  <span class="gf-dot-pulse"></span>
-                  <span id="autopilot-label">AI Autopilot</span>
-                </button>
-                <button type="button" id="sound-btn" class="gf-hud-btn" title="Toggle procedural Web Audio synth music & SFX">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                    <path id="sound-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" hidden />
-                    <line id="sound-mute-x" x1="22" y1="9" x2="16" y2="15" />
-                  </svg>
-                  <span id="sound-label">Sound Off</span>
-                </button>
-                <button type="button" id="camera-btn" class="gf-hud-btn" title="Switch chase / tactical camera">
-                  <span id="camera-label">Chase Cam</span>
-                </button>
-                <button type="button" id="restart-btn" class="gf-hud-btn" title="Restart round">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <polyline points="23 4 23 10 17 10" />
-                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-                  </svg>
-                </button>
               </div>
 
               <!-- Center Progressive Build Overlay (hidden once playable!) -->
@@ -184,114 +190,31 @@
                 </div>
               </div>
 
-              <!-- Bottom-Left Live Status & Controls -->
-              <div class="gf-hud-bl">
-                <span class="gf-verified-pill tabular-nums" id="hud-verified-pill">
-                  <span class="gf-verified-dot"></span>
-                  <span id="hud-verified-text">READY · SELECT A PRESET OR DESCRIBE A 3D GAME</span>
-                </span>
+            </div>
+            <div class="gf-game-footer" id="game-footer" hidden>
+              <span id="control-status" class="gf-control-status">Autopilot</span>
+              <span id="wind-status" class="tabular-nums" hidden></span>
                 <span class="gf-controls-hint" id="hud-controls-hint">WASD / Arrows pilot · Space special action · Click canvas for manual</span>
-              </div>
-
-              <!-- Bottom-Right 3D Export Actions -->
-              <div class="gf-hud-br">
-                <button type="button" id="export-glb-btn" class="gf-hud-btn" disabled title="Export live Three.js 3D scene as binary .GLB">
-                  Export .GLB
-                </button>
-                <a id="export-blender-link" class="gf-hud-btn gf-hud-link" href="#" aria-disabled="true" title="Download runnable Blender 4.x Python script">
-                  Blender .py
-                </a>
+              <div class="gf-touch-pad" aria-label="Game controls" role="group">
+                <button type="button" data-key="ArrowLeft" class="b3-btn b3-btn-raised" aria-label="Left">←</button>
+                <button type="button" data-key="ArrowRight" class="b3-btn b3-btn-raised" aria-label="Right">→</button>
+                <button type="button" data-key="ArrowUp" class="b3-btn b3-btn-raised" aria-label="Forward">↑</button>
+                <button type="button" data-key="ArrowDown" class="b3-btn b3-btn-raised" aria-label="Back">↓</button>
+                <button type="button" id="special-btn" class="b3-btn b3-btn-raised">Action</button>
               </div>
             </div>
           </section>
 
-          <!-- Live Mod This Game Bar (16 Agents · ~2.5s · Mutates Running 3D Game in Place) -->
-          <section class="gf-mod-card b3-card">
-            <div class="gf-mod-head">
-              <div class="gf-mod-head-left">
-                <span class="gf-mod-title">Live Mod This Game</span>
-                <span class="b3-pill" data-tone="brand">16 Agents · 17 Firecracker VMs · ~2.5s</span>
-              </div>
-              <span class="gf-mod-status tabular-nums" id="mod-status">Mutates the running 3D world in place — zero reload</span>
-            </div>
-
-            <form id="mod-form" class="gf-mod-row">
-              <input
-                id="mod-input"
-                type="text"
-                maxlength="300"
-                autocomplete="off"
-                placeholder="Hot-patch running game — e.g., Moon low-gravity + neon rain + giant boss..."
-              />
-              <button type="submit" id="mod-btn" class="b3-btn b3-btn-brand" data-size="sm" disabled>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4" />
-                </svg>
-                <span id="mod-btn-label">Hot-Patch Live</span>
-              </button>
-            </form>
-
-            <div class="gf-mod-chips" id="mod-chips"></div>
-          </section>
         </div>
 
-        <!-- Right Column: B3IQ vs Legacy Neocloud Live Race + 5 Studio Departments -->
+        <!-- Current crew and next build roster -->
         <aside class="gf-side-col">
-          <!-- Killer B3IQ vs Legacy Neocloud Live Speed Race -->
-          <section class="gf-race-card b3-card">
-            <div class="gf-side-head">
-              <div>
-                <h2 class="gf-side-title">B3IQ vs. Legacy Neocloud</h2>
-                <p class="gf-side-sub">Live head-to-head 40-agent 3D studio build race</p>
-              </div>
-              <span class="b3-pill tabular-nums" data-tone="success" id="race-multiplier-pill">~50× faster · ~180× cheaper</span>
-            </div>
-
-            <div class="gf-race-lanes">
-              <!-- B3IQ Lane -->
-              <div class="gf-lane gf-lane-b3iq">
-                <div class="gf-lane-top">
-                  <span class="gf-lane-name">
-                    <span class="gf-lane-dot gf-dot-emerald"></span>
-                    B3IQ Unified Agent Cloud
-                  </span>
-                  <strong class="gf-lane-clock tabular-nums" id="race-b3-time">0.0s</strong>
-                </div>
-                <div class="gf-lane-bar-track">
-                  <div class="gf-lane-bar gf-bar-b3iq" id="race-b3-bar" style="width: 0%"></div>
-                </div>
-                <div class="gf-lane-meta tabular-nums">
-                  <span id="race-b3-state">Ready · 41 COW Firecracker VMs · 1 platform</span>
-                  <strong id="race-b3-cost">$0.008</strong>
-                </div>
-              </div>
-
-              <!-- Legacy Neocloud Lane -->
-              <div class="gf-lane gf-lane-legacy">
-                <div class="gf-lane-top">
-                  <span class="gf-lane-name">
-                    <span class="gf-lane-dot gf-dot-amber"></span>
-                    Legacy Neocloud <span class="gf-lane-vendors">(CoreWeave + AWS + E2B + OpenRouter)</span>
-                  </span>
-                  <strong class="gf-lane-clock tabular-nums" id="race-legacy-time">~4m 20s est</strong>
-                </div>
-                <div class="gf-lane-bar-track">
-                  <div class="gf-lane-bar gf-bar-legacy" id="race-legacy-bar" style="width: 0%"></div>
-                </div>
-                <div class="gf-lane-meta tabular-nums">
-                  <span id="race-legacy-state">Provisioning container 3 of 40… Cross-cloud asset transfer</span>
-                  <strong id="race-legacy-cost">$1.45</strong>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- 5 Live Game Studio Departments -->
+          <!-- 5 Studio teams -->
           <section class="gf-depts-card b3-card">
             <div class="gf-side-head">
               <div>
-                <h2 class="gf-side-title">Live Game Studio Departments</h2>
-                <p class="gf-side-sub" id="depts-sub">40 isolated Firecracker agents streaming over SSE</p>
+                <h2 class="gf-side-title">Studio crew</h2>
+                <p class="gf-side-sub" id="depts-sub">40 agents ready</p>
               </div>
               <span class="b3-pill tabular-nums" data-tone="quiet" id="depts-progress-pill">0 / 40</span>
             </div>
@@ -299,33 +222,84 @@
           </section>
         </aside>
       </main>
+      <p id="sample-tip" hidden>Play any example here. Edit the prompt and choose <strong>Build game</strong> to watch the crew work and modify the result.</p>
+      <section id="mod-card" class="gf-mod-card b3-card" hidden>
+            <div class="gf-mod-head">
+              <div class="gf-mod-head-left">
+                <span class="gf-mod-title">Change your game</span>
+                <span id="mod-count" class="b3-pill" data-tone="brand">16 agents</span>
+                <button id="inspect-mod" class="b3-btn b3-btn-raised" data-size="sm" type="button" aria-haspopup="dialog" hidden>Inspect 16 agents</button>
+              </div>
+              <span class="gf-mod-status tabular-nums" role="status" id="mod-status">Changes apply while you play</span>
+            </div>
 
-      <!-- ── Collapsible Infrastructure Proof & Telemetry Drawer ── -->
-      <details class="gf-proof b3-card" id="proof-drawer">
+            <form id="mod-form" class="gf-mod-row">
+              <input
+                id="mod-input" aria-label="Describe a change"
+                type="text"
+                maxlength="300"
+                autocomplete="off"
+                placeholder="Describe a change, like lower gravity or neon rain"
+              />
+              <button type="submit" id="mod-btn" class="b3-btn b3-btn-brand" data-size="sm" disabled>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4" />
+                </svg>
+                <span id="mod-btn-label">Apply</span>
+              </button>
+            </form>
+
+            <div class="gf-mod-chips" id="mod-chips"></div>
+          </section>
+
+
+      <!-- ── Collapsible Build details and exports Drawer ── -->
+      <details class="gf-proof b3-card" id="proof-drawer" hidden>
         <summary class="gf-proof-summary">
           <div class="gf-proof-left">
             <span class="gf-proof-chevron" aria-hidden="true">▸</span>
-            <strong>Infrastructure Proof & Telemetry</strong>
+            <strong>Run details and exports</strong>
             <span class="gf-proof-meta tabular-nums" id="proof-summary-meta">
-              Firecracker COW fork waves · Server-Timing · 8-bot QA physics log · Zero-leak VM proof
+
             </span>
           </div>
           <div class="gf-proof-right tabular-nums">
             <span class="b3-pill" data-tone="quiet" id="proof-vm-pill">0 / 0 VMs cleaned</span>
-            <a id="proof-spec-link" class="b3-btn b3-btn-quiet" data-size="xs" href="#" target="_blank" rel="noopener">
-              Raw Spec JSON
-            </a>
           </div>
         </summary>
 
         <div class="gf-proof-body">
+          <div class="gf-build-tools">
+              <div class="gf-hud-br">
+                <button type="button" id="export-glb-btn" class="b3-btn b3-btn-raised" data-size="sm" disabled title="Export live Three.js 3D scene as binary .GLB">
+                  Export .GLB
+                </button>
+                <a id="export-blender-link" class="b3-btn b3-btn-raised gf-hud-link" data-size="sm" href="#" aria-disabled="true" title="Download runnable Blender 4.x Python script">
+                  Blender .py
+                </a>
+            <a id="proof-spec-link" class="b3-btn b3-btn-quiet" data-size="xs" href="#" target="_blank" rel="noopener">
+              Spec JSON
+            </a>
+              </div>
+                <span class="gf-verified-pill tabular-nums" id="hud-verified-pill">
+                  <span id="hud-verified-text">Waiting to build</span>
+                </span>
+          </div>
+          <section class="gf-team-times" aria-label="Build timing">
+            <div class="gf-side-head">
+              <h2 class="gf-side-title" id="duration-heading">Time by team</h2>
+              <span id="duration-total"></span>
+            </div>
+            <div id="duration-chart"></div>
+          </section>
+
           <div class="gf-proof-grid">
             <div class="gf-proof-panel">
-              <h3>Firecracker Pipelined COW Fork Waves</h3>
+              <h3>Sandbox forks</h3>
               <div id="proof-waves" class="gf-proof-waves mono">No live build selected yet.</div>
             </div>
             <div class="gf-proof-panel">
-              <h3>Live Mod Patch History</h3>
+              <h3>Changes</h3>
               <div id="proof-mods" class="gf-proof-mods">No hot-patch mods applied yet.</div>
             </div>
           </div>
@@ -356,6 +330,17 @@
       </details>
     </div>
 
+    <dialog class="gf-inspector b3-card" id="agent-dialog" aria-labelledby="agent-heading" closedby="any">
+      <form method="dialog" class="b3-panel-head">
+        <h2 id="agent-heading">Agent details</h2>
+        <button type="submit" class="b3-btn b3-btn-raised" data-size="sm">Close</button>
+      </form>
+      <div class="gf-agent-body">
+        <label for="agent-select" class="b3-label">Crew member</label>
+        <select id="agent-select" class="gf-select"></select>
+        <div id="agent-detail"></div>
+      </div>
+    </dialog>
     <script type="module" src="/app.js"></script>
   </body>
 </html>
