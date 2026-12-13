@@ -537,3 +537,37 @@ test("bundled scripts negotiate gzip and validate cached content without caching
     db.close();
   }
 });
+
+test("a timed coin hunt can switch to treasure chests and back without losing its timer or sails", async () => {
+  const { db, orchestrator } = makeTestHarness();
+  try {
+    const prompt = "I want a pirate ship game. Let me steer around tropical islands, dodge other ships and race to collect 8 gold coins before time runs out.";
+    const { preferStudio } = await import(new URL("../public/routing.js", import.meta.url).href);
+    assert.equal(preferStudio(prompt), true);
+    const game = await orchestrator.launchBuild({ prompt, swarm_size: 40 }).completion;
+    const edit = async (mod_prompt: string) =>
+      (await orchestrator.launchLiveMod({ target_run_id: game.id, mod_prompt }).completion).spec;
+    assert.equal(game.spec.assets.collectible.shape, "coin");
+    assert.equal(game.spec.mission_objective, "Collect 8 gold coins in 60s");
+    assert.match(game.spec.controls_hint, /Collect 8 gold coins in 60s/);
+    assert.match(exportGame(game.spec), /"shape":"coin"/);
+    const storm = await edit("Make it stormy at night, change my sails to red and let me collect 12 treasure chests in 90 seconds.");
+    assert.equal(storm.assets.collectible.shape, "chest");
+    assert.equal(storm.voyage?.treasure_goal, 12);
+    assert.equal(storm.voyage?.time_limit_s, 90);
+    assert.equal(storm.world.weather, "neon_rain");
+    assert.equal(storm.world.sky_top, "#071630");
+    assert.equal(storm.assets.hero.accent_color, "#ce272f");
+    assert.match(storm.controls_hint, /12 treasure chests in 90s/);
+    assert.match(storm.mod_history.at(-1)!.summary, /12 treasure chests/);
+    const swap = await edit("Use coins instead of chests");
+    assert.equal(swap.mission_objective, "Collect 12 gold coins in 90s");
+    assert.equal(swap.assets.hero.accent_color, "#ce272f");
+    const goal = await edit("Set the goal to 1");
+    assert.equal(goal.mission_objective, "Collect 1 gold coin in 90s");
+    assert.equal(db.getRun(game.id)?.spec.assets.collectible.shape, "coin");
+  } finally {
+    await orchestrator.shutdown();
+    db.close();
+  }
+});

@@ -972,6 +972,13 @@ export function buildAgentPrompt(params: {
   ];
 }
 
+function voyageGoal(spec: CompiledGameSpec): string {
+  const amount = spec.voyage?.treasure_goal ?? 8;
+  const pickup = spec.assets.collectible;
+  const noun = pickup.shape === "coin" ? "gold coin" : pickup.name === "Treasure chest" ? "treasure chest" : "gold chest";
+  return `${amount} ${noun}${amount === 1 ? "" : "s"}`;
+}
+
 export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string, base: CompiledGameSpec = spec): void {
   const lower = prompt.toLowerCase();
 
@@ -1026,8 +1033,18 @@ export function applyPromptThemeHints(spec: CompiledGameSpec, prompt: string, ba
     if (/\b(faster turn(?:ing|s)?|turn faster|sharper turn(?:ing|s)?|tighter steering|responsive steering)\b/.test(lower)) {
       spec.physics.turn_rate = Math.min(14, base.physics.turn_rate * 1.65);
     }
-    const amount = v.treasure_goal ?? 8;
-    const objective = `${amount} gold ${amount === 1 ? "chest" : "chests"}`;
+    // A sample edit can append a new objective to the starter brief. The
+    // last explicit pickup wins. Generic "gold" keeps the existing shape.
+    const requested = lower.replace(/\b(?:instead of|rather than|not|no|without) (?:the )?(?:gold |treasure )?(?:coins?|chests?)\b/g, "");
+    const item = requested.match(/\b(?:coins?|(?:treasure )?chests?)\b/g)?.at(-1);
+    if (item) {
+      const coin = item.startsWith("coin");
+      Object.assign(spec.assets.collectible, coin
+        ? { shape:"coin", name:"Gold coin", color:"#ffbd23" }
+        : { shape:"chest", name:item.startsWith("treasure") ? "Treasure chest" : "Gold chest", color:"#9a5123" });
+      spec.tagline = coin ? "Collect coins, dodge corsairs and ride the wind." : "Collect chests, dodge corsairs and ride the wind.";
+    }
+    const objective = voyageGoal(spec);
     spec.mission_objective = `Collect ${objective}${v.time_limit_s ? ` in ${v.time_limit_s}s` : " per voyage"}`;
     spec.controls_hint = `← → steer · ↑ ↓ speed · Space gust · ${spec.mission_objective}`;
     if (/(big waves|rough|storm|huge waves|high seas|choppy)/.test(lower)) v.swell = 2.4;
@@ -1351,7 +1368,7 @@ export function diffModChanges(before: CompiledGameSpec, after: CompiledGameSpec
     if ((before.voyage.time_limit_s ?? 0) !== (after.voyage.time_limit_s ?? 0)) {
       changes.push(after.voyage.time_limit_s ? `${after.voyage.time_limit_s}s timer` : "Timer removed");
     }
-    if ((before.voyage.treasure_goal ?? 8) !== (after.voyage.treasure_goal ?? 8)) changes.push(`Goal · ${after.voyage.treasure_goal} gold`);
+    if (voyageGoal(before) !== voyageGoal(after)) changes.push("Goal · " + voyageGoal(after));
     if ((before.voyage.islands ?? 3) !== (after.voyage.islands ?? 3)) changes.push(`${after.voyage.islands} islands on course`);
     if (before.physics.turn_rate !== after.physics.turn_rate) changes.push("Steering changed");
     if (before.voyage.rivals !== after.voyage.rivals) changes.push(`${after.voyage.rivals} rival ships`);

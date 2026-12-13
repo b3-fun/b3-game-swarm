@@ -177,17 +177,36 @@ function island(seed) {
   return group.mesh();
 }
 
-function chest() {
+// Bake the whole pickup into one mesh shared by every target in the lane.
+function pickup(shape) {
   const model = new Model();
-  model.box(0, 0, 0, 1.65, 1.1, 1.1, "#9d4717");
-  model.box(0, .1, 0, 1.8, .15, 1.23, "#ffca24");
-  for (const x of [-.6, .6]) model.box(x, 0, 0, .19, 1.25, 1.2, "#ffda34");
-  model.box(0, .12, .64, .36, .4, .16, "#ffe05b");
-  // Bright coin above each chest keeps the route legible against the waves.
-  model.solid(new THREE.CylinderGeometry(1, 1, .2, 12), [0, 1.95, 0], [.71, 1, .71], "#ffad08", [Math.PI / 2, 0, 0]);
-  model.solid(new THREE.CylinderGeometry(1, 1, .22, 12), [0, 1.95, 0], [.57, 1, .57], "#ffec60", [Math.PI / 2, 0, 0]);
-  model.box(0, 1.95, .12, .23, .75, .025, "#ff9524");
-  return model.mesh();
+  if (shape === "coin") {
+    // Upright doubloon with a raised rim and a compass stamp on both faces.
+    const disc = (r, depth, color) => model.solid(new THREE.CylinderGeometry(r, r, depth, 20),
+      [0, 1, 0], [1, 1, 1], color, [Math.PI / 2, 0, 0]);
+    disc(1.04, .26, "#ff9809");
+    disc(.96, .28, "#fff396");
+    disc(.80, .31, "#ffc11c");
+    for (const sign of [-1, 1]) {
+      const z = sign * .16;
+      for (const [x, y] of [[.5, 0], [-.5, 0], [0, .72], [0, -.72]]) {
+        model.triangle([x, 1+y, z], [-y*.34, 1+x*.34, z], [0, 1, z], "#fff8a6");
+        model.triangle([x, 1+y, z], [y*.34, 1-x*.34, z], [0, 1, z], "#ac5107");
+      }
+    }
+  } else {
+    // The lid, brass straps and lock distinguish a chest from a coin at range.
+    model.box(0, .15, 0, 2.1, 1.22, 1.3, "#a34517");
+    model.box(0, .83, 0, 2.08, .33, 1.04, "#c86224");
+    model.box(0, .37, 0, 2.21, .18, 1.4, "#ffca24");
+    for (const x of [-.78, .78]) model.box(x, .27, 0, .22, 1.51, 1.39, "#ffda34");
+    model.box(0, .34, .73, .46, .56, .15, "#ffe05b");
+    model.box(0, .32, .82, .12, .23, .04, "#633215");
+  }
+  const mesh = model.mesh();
+  mesh.name = shape === "coin" ? "Gold coin" : "Gold chest";
+  mesh.material.emissive.set(shape === "coin" ? "#854200" : "#4c2500");
+  return mesh;
 }
 
 function kraken() {
@@ -279,14 +298,14 @@ export class Voyage {
     engine.hero = this.hero;
     engine.boss = this.monster;
     engine.entityGroup.add(this.hero, this.wake, this.monster);
-    this.chests = [];
+    this.pickups = [];
     this.rivals = [];
-    const gold = chest(), rival = ship(spec.assets.hero, true);
+    const gold = pickup(spec.assets.collectible.shape), rival = ship(spec.assets.hero, true);
     for (let i = 0; i < 8; i++) {
       const target = gold.clone();
       const enemy = rival.clone();
       engine.entityGroup.add(target, enemy);
-      this.chests.push(target);
+      this.pickups.push(target);
       this.rivals.push(enemy);
     }
     this.configure(spec);
@@ -307,7 +326,7 @@ export class Voyage {
   }
 
   resetCourse(spec) {
-    this.chests.forEach((m, i) => m.position.set(Math.sin(i * 1.76) * 6.5, .9, -12 - i * spec.voyage.treasure_spacing));
+    this.pickups.forEach((m, i) => m.position.set(Math.sin(i * 1.76) * 6.5, .9, -12 - i * spec.voyage.treasure_spacing));
     this.rivals.forEach((m, i) => m.position.set((i % 2 ? -1 : 1) * 7, 0, -21 - i * 15));
   }
 
@@ -336,8 +355,15 @@ export class Voyage {
       engine.hero = this.hero;
       engine.entityGroup.add(this.hero);
     }
+    if (spec.assets.collectible.shape !== previous.assets.collectible.shape) {
+      // Keep in-flight positions and progress. Clones share one geometry
+      // and material, so release the previous pair exactly once.
+      const { geometry, material, name } = pickup(spec.assets.collectible.shape);
+      release(this.pickups[0]);
+      for (const target of this.pickups) Object.assign(target, { geometry, material, name });
+    }
     if (spec.voyage.treasure_spacing !== previous.voyage.treasure_spacing) {
-      for (const target of this.chests) target.position.z *= spec.voyage.treasure_spacing / previous.voyage.treasure_spacing;
+      for (const target of this.pickups) target.position.z *= spec.voyage.treasure_spacing / previous.voyage.treasure_spacing;
     }
     const moved = spec.voyage.islands !== previous.voyage.islands;
     const locations = moved ? null : this.reefs.map(m => m.position.z);
@@ -372,8 +398,8 @@ export class Voyage {
     let rudder = 0;
     if (g.autopilot) {
       let next = null;
-      for (const chest of this.chests) {
-        if (chest.position.z < 0 && (!next || chest.position.z > next.position.z)) next = chest;
+      for (const target of this.pickups) {
+        if (target.position.z < 0 && (!next || target.position.z > next.position.z)) next = target;
       }
       if (next) rudder = clamp((next.position.x - heroPos.x) * .23, -1, 1);
     } else {
@@ -401,7 +427,7 @@ export class Voyage {
       island.position.z += distance * .68;
       if (island.position.z > 28) island.position.z -= 150;
     }
-    for (const [i, target] of this.chests.entries()) {
+    for (const [i, target] of this.pickups.entries()) {
       target.position.y = .84 + .22 * Math.sin(time * 3 + i);
       target.position.z += distance;
       target.rotation.y = Math.sin(i + time) * .5;
@@ -417,12 +443,12 @@ export class Voyage {
       }
       if (collected || target.position.z > 7) {
         if (!collected) state.combo = 1;
-        target.position.z -= voyage.treasure_spacing * this.chests.length;
+        target.position.z -= voyage.treasure_spacing * this.pickups.length;
         target.position.x = 6.5 * Math.sin(i * 1.8 + state.wave * 2.9 + this.caught);
       }
     }
     let nearest;
-    for (const target of this.chests) {
+    for (const target of this.pickups) {
       if (target.position.z < 0 && (!nearest || target.position.z > nearest.position.z)) nearest = target;
     }
     const dx = nearest ? nearest.position.x - heroPos.x : 0;

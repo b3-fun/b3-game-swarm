@@ -155,11 +155,12 @@ function renderPresets() {
 
 function renderModChips() {
   const wrap = $("mod-chips");
+  const coins = appState.activeRun?.spec?.assets.collectible.shape === "coin";
   const chips = appState.activeRun?.spec?.voyage ? [
     { label: "Red sails at sunset", prompt: "Red sails at sunset" },
     { label: "Rough seas and a kraken", prompt: "Night storm, rough seas and a kraken" },
     { label: "More treasure", prompt: "Double treasure" },
-    { label: "Time trial", prompt: "Collect 10 gold chests in 45 seconds" },
+    { label: "Time trial", prompt: coins ? "Collect 10 gold coins in 45 seconds" : "Collect 10 gold chests in 45 seconds" },
     { label: "Calm voyage", prompt: "Sunny daylight, calm seas, no kraken and no rivals" },
   ] : appState.meta?.mod_chips || [];
   wrap.innerHTML = chips
@@ -204,7 +205,7 @@ function showExample(preset) {
   renderDepartments(null);
   $("hud-title").textContent = spec.title;
   $("hud-genre").textContent = spec.genre_label;
-  $("combo-label").textContent = spec.voyage ? "Gold" : "Combo";
+  $("combo-label").textContent = spec.voyage ? (spec.assets.collectible.shape === "coin" ? "Coins" : "Chests") : "Combo";
   $("special-btn").textContent = spec.voyage ? "Wind" : "Action";
   $("wind-status").hidden = !spec.voyage;
   $("hud-controls-hint").textContent = spec.controls_hint;
@@ -431,7 +432,7 @@ function updateTopKpis(run) {
 
   const spec = run.spec;
   if (spec) {
-    $("combo-label").textContent = spec.voyage ? "Gold" : "Combo";
+    $("combo-label").textContent = spec.voyage ? (spec.assets.collectible.shape === "coin" ? "Coins" : "Chests") : "Combo";
     $("special-btn").textContent = spec.voyage ? "Wind" : "Action";
     $("hud-title").textContent = spec.title || run.display_title;
     $("hud-genre").textContent = spec.genre_label || run.genre;
@@ -1005,11 +1006,13 @@ async function boot() {
       if (st.treasure != null) {
         const auto = appState.engine.autopilot;
         const wind = st.boostTimer > 0 ? "Full sail" : st.actionCooldown > 0 ? `Wind in ${Math.ceil(st.actionCooldown)}s` : "Wind ready";
-        const direction = st.direction ? (st.direction < 0 ? "← Gold" : "Gold →") : "Gold ↑";
+        const item = appState.engine.spec.assets.collectible.shape === "coin" ? "Coin" : "Chest";
+        const direction = st.direction ? (st.direction < 0 ? "← " + item : item + " →") : item + " ↑";
+        const noun = item.toLowerCase();
         hudText("control-status", st.outcome || (auto ? (timed ? "Preview" : "Autopilot") : "Playing"));
         hudText("autopilot-label", st.outcome ? "Retry" : auto ? "Play" : timed ? "Preview" : "Autopilot");
-        hudText("wind-status", st.outcome ? `${st.treasure} gold` : `${direction} · ${wind}`);
-        if (st.outcome) hudText("voyage-summary", `${st.outcome} · ${st.treasure}/${st.treasureGoal} gold`);
+        hudText("wind-status", st.outcome ? `${st.treasure} ${noun}${st.treasure === 1 ? "" : "s"}` : `${direction} · ${wind}`);
+        if (st.outcome) hudText("voyage-summary", `${st.outcome} · ${st.treasure}/${st.treasureGoal} ${noun}${st.treasureGoal === 1 ? "" : "s"}`);
       }
       const pct = Math.max(0, Math.min(100, Math.round((st.shield / Math.max(1, st.shieldMax)) * 100)));
       $("hud-shield-fill").style.width = `${pct}%`;

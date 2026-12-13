@@ -103,7 +103,7 @@ export interface BossAssetSpec {
 
 export interface CollectibleSpec {
   name: string;
-  shape: "ring" | "orb" | "crystal" | "relic" | "chest";
+  shape: "ring" | "orb" | "crystal" | "relic" | "chest" | "coin";
   color: string;
   emissive_color: string;
   value: number;

@@ -71,6 +71,7 @@ const spec = JSON.parse(get("game").textContent);
 document.title = get("name").textContent = spec.title;
 get("hint").textContent = spec.controls_hint || get("hint").textContent;
 get("special").textContent = spec.voyage ? "Wind" : "Action";
+const pickupLabel = spec.assets.collectible.shape === "coin" ? "Coin" : "Chest";
 const audio = new GameAudioSynth();
 audio.updateSpec(spec.audio);
 const sounds = {laser:"playLaser",pickup:"playPickup",boost:"playBoost",explosion:"playExplosion"};
@@ -79,11 +80,11 @@ try {
     onHudUpdate(st) {
       const shield = Math.max(0, Math.round(100 * st.shield / Math.max(1, st.shieldMax)));
       get("score").textContent = st.score.toLocaleString();
-      const label = st.treasure == null ? "Wave "+st.wave : st.treasure+"/"+st.treasureGoal+" gold";
+      const label = st.treasure == null ? "Wave "+st.wave : st.treasure+"/"+st.treasureGoal+" "+pickupLabel.toLowerCase()+(st.treasureGoal === 1 ? "" : "s");
       const clock = st.remaining == null ? "" : " · "+Math.ceil(st.remaining)+"s";
       get("progress").textContent = label+clock+" · "+shield+"%";
       if (st.treasure != null) {
-        get("status").textContent = st.outcome || (engine.autopilot ? "Preview" : st.direction < 0 ? "← Gold" : st.direction > 0 ? "Gold →" : "Gold ↑");
+        get("status").textContent = st.outcome || (engine.autopilot ? "Preview" : st.direction < 0 ? "← "+pickupLabel : st.direction > 0 ? pickupLabel+" →" : pickupLabel+" ↑");
         get("play").textContent = st.outcome ? "Retry" : engine.autopilot ? "Play" : st.remaining == null ? "Autopilot" : "Preview";
       }
     },
