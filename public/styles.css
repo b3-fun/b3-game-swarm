@@ -984,6 +984,28 @@ body {
   .embedded .gf-canvas-wrap {max-height:min(62vh, max(160px, 100vh - 151px))}
 }
 .embedded .gf-hud-title {display:none}
+/* A free example has no agent list. Give the playable scene the room
+   that the build inspector uses when there is a real run. */
+.embedded:has(#sample-badge:not([hidden])) .gf-main { grid-template-columns:minmax(0,1fr); }
+.embedded:has(#sample-badge:not([hidden])) .gf-side-col { display:none; }
+.embedded:has(#sample-badge:not([hidden])) .gf-canvas-wrap {
+  height:max(160px,100dvh - 92px);max-height:none;
+}
+@media (max-width:700px) {
+  .embedded .gf-hud-title-row {display:none}
+  .embedded .gf-playbar {padding:6px}
+  .embedded .gf-hud-tr {flex-wrap:nowrap}
+  .embedded .gf-hud-tr > .b3-btn {padding-inline:5px;min-width:28px}
+  .embedded .gf-hud-tr #save-game svg{display:none}
+}
+@media (any-pointer:coarse) {
+  .embedded:has(#sample-badge:not([hidden])) .gf-canvas-wrap {height:max(152px,100dvh - 143px)}
+}
+@media (max-width:345px) {
+  .embedded .gf-hud-tr #autopilot-btn svg{display:none}
+  .embedded .gf-hud-tr > .b3-btn {padding-inline:3px}
+}
+
 
 .voyage-outcome:not([hidden]) {
   display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap;

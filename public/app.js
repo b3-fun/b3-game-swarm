@@ -4,7 +4,7 @@ function notifyForge(type, message = "") {
   if (!embedded) return;
   const run = appState.activeRun;
   window.frameElement?.dispatchEvent(new CustomEvent("forge-event", {
-    detail: { type, message, id: run?.id, title: run?.spec?.title, controls: run?.spec?.controls_hint },
+    detail: { type, message, id: run?.id, title: run?.spec?.title, voyage: !!run?.spec?.voyage, controls: run?.spec?.controls_hint },
   }));
 }
 
@@ -629,7 +629,9 @@ async function startBuild(prompt, presetId = null) {
   } catch (err) {
     setBuilding(false);
     $("build-overlay").hidden = true;
-    const feedback = "Could not start the 3D build. Try a different preset.";
+    const feedback = err.message?.startsWith("Try a pirate ship")
+      ? "This 3D studio supports sailing, drift, rover, fortress or submarine games. Try Canvas for other ideas."
+      : "Could not start the 3D build. Try again shortly.";
     activity.finish("3D build could not start", "error");
     notifyForge("error", feedback);
     $("build-feedback").textContent = feedback;
@@ -673,7 +675,7 @@ async function startLiveMod(modPrompt) {
     notifyForge("error", feedback);
     $("mod-status").textContent = feedback;
     renderModChips();
-    setLiveStatus(`Live · b3os/default · 0 active VMs`, "live");
+    setLiveStatus("Live · " + appState.meta.model, "live");
   }
 }
 
@@ -875,7 +877,7 @@ function streamRunEvents(runId, isMod, activity) {
       document.querySelector(".gf-viewport-card").scrollIntoView({block: "start"});
     }
     $("mod-status").textContent = payload.mod_entry.summary;
-    $("mod-input").value = "";
+    if ($("mod-input").value.trim() === payload.mod_entry.prompt) $("mod-input").value = "";
     updateTopKpis(appState.activeRun);
   }
 
@@ -976,6 +978,7 @@ function streamRunEvents(runId, isMod, activity) {
 }
 
 async function refreshRunsList() {
+  if (embedded) return;
   const res = await fetch("/api/runs?limit=25");
   if (!res.ok) return;
   const data = await res.json();
@@ -986,23 +989,27 @@ async function refreshRunsList() {
 async function boot() {
   initTheme();
 
+  const hudText = (id, value) => {
+    const el = $(id);
+    if (el.textContent !== value) el.textContent = value;
+  };
   appState.engine = new GameForge3DEngine($("game-canvas"), {
     onHudUpdate: (st) => {
-      $("hud-score").textContent = st.score.toLocaleString();
+      hudText("hud-score", st.score.toLocaleString());
       const timed = st.remaining != null;
-      $("hud-combo").textContent = st.treasure == null ? `×${st.combo}` : `${st.treasure}/${st.treasureGoal}`;
-      $("wave-label").textContent = timed ? "Time" : "Wave";
-      $("hud-wave").textContent = timed ? `${Math.ceil(st.remaining)}s` : String(st.wave);
+      hudText("hud-combo", st.treasure == null ? `×${st.combo}` : `${st.treasure}/${st.treasureGoal}`);
+      hudText("wave-label", timed ? "Time" : "Wave");
+      hudText("hud-wave", timed ? `${Math.ceil(st.remaining)}s` : String(st.wave));
       $("hud-wave").dataset.urgent = String(timed && st.remaining <= 10);
       $("voyage-result").hidden = !st.outcome || $("game-score").hidden;
       if (st.treasure != null) {
         const auto = appState.engine.autopilot;
         const wind = st.boostTimer > 0 ? "Full sail" : st.actionCooldown > 0 ? `Wind in ${Math.ceil(st.actionCooldown)}s` : "Wind ready";
         const direction = st.direction ? (st.direction < 0 ? "← Gold" : "Gold →") : "Gold ↑";
-        $("control-status").textContent = st.outcome || (auto ? (timed ? "Preview" : "Autopilot") : "Playing");
-        $("autopilot-label").textContent = st.outcome ? "Retry" : auto ? "Play" : timed ? "Preview" : "Autopilot";
-        $("wind-status").textContent = st.outcome ? `${st.treasure} gold` : `${direction} · ${wind}`;
-        if (st.outcome) $("voyage-summary").textContent = `${st.outcome} · ${st.treasure}/${st.treasureGoal} gold`;
+        hudText("control-status", st.outcome || (auto ? (timed ? "Preview" : "Autopilot") : "Playing"));
+        hudText("autopilot-label", st.outcome ? "Retry" : auto ? "Play" : timed ? "Preview" : "Autopilot");
+        hudText("wind-status", st.outcome ? `${st.treasure} gold` : `${direction} · ${wind}`);
+        if (st.outcome) hudText("voyage-summary", `${st.outcome} · ${st.treasure}/${st.treasureGoal} gold`);
       }
       const pct = Math.max(0, Math.min(100, Math.round((st.shield / Math.max(1, st.shieldMax)) * 100)));
       $("hud-shield-fill").style.width = `${pct}%`;
@@ -1010,7 +1017,7 @@ async function boot() {
       const bossBar = $("hud-boss-bar");
       bossBar.hidden = !st.bossActive;
       if (st.bossActive) {
-        $("hud-boss-name").textContent = st.bossName || "BOSS";
+        hudText("hud-boss-name", st.bossName || "BOSS");
         const bpct = Math.max(0, Math.min(100, Math.round((st.bossHp / Math.max(1, st.bossHpMax)) * 100)));
         $("hud-boss-fill").style.width = `${bpct}%`;
       }
@@ -1137,14 +1144,17 @@ async function boot() {
   });
 
   // Load metadata & persisted builds
-  const [metaRes, runsRes] = await Promise.all([fetch("/api/meta"), fetch("/api/runs?limit=25")]);
+  // The embedded player has its own device-local history, and never needs
+  // the shared list. A list failure must not block a new standalone player.
+  const [metaRes, runsData] = await Promise.all([
+    fetch("/api/meta"),
+    embedded ? {} : fetch("/api/runs?limit=25").then(r => r.ok ? r.json() : {}).catch(() => ({})),
+  ]);
   appState.meta = await metaRes.json();
   document.body.classList.toggle("offline", Boolean(appState.meta.demo_mode));
-  const runsData = await runsRes.json();
   appState.runs = runsData.runs || [];
 
-  const modeBadge = appState.meta.demo_mode ? "Demo" : "Live";
-  setLiveStatus(`${modeBadge} · ${appState.meta.model} · ${runsData.active_vms ?? 0} active VMs`, "live");
+  setLiveStatus(`Live · ${appState.meta.model} · ${runsData.active_vms ?? 0} active VMs`, "live");
 
   renderPresets();
   renderModChips();

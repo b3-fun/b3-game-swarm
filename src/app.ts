@@ -2,6 +2,8 @@ import { registerFreeform } from "./freeform.ts";
 import { demoGame } from "./demoGame.ts";
 import { exportGame } from "./player.ts";
 import fs from "node:fs";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
@@ -418,16 +420,30 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
     return c.json({ ok: false, summary: `Unknown eval check: ${check}` }, 400);
   });
 
+  // Only bundled assets enter this bounded cache. A weak validator
+  // covers the same source in both identity and gzip form.
   for (const [routePath, meta] of Object.entries(STATIC_FILES)) {
+    let plain: Buffer<ArrayBuffer> | undefined, compressed: Buffer<ArrayBuffer> | undefined, etag: string;
     app.get(routePath, (c) => {
-      if (!fs.existsSync(meta.filePath)) {
-        return c.text(`Asset not found: ${routePath}`, 404);
+      if (!plain) {
+        if (!fs.existsSync(meta.filePath)) return c.text("Asset not found: " + routePath, 404);
+        plain = fs.readFileSync(meta.filePath);
+        etag = 'W/"' + createHash("sha256").update(plain).digest("base64url") + '"';
+      }
+      const compressible = !meta.binary && plain.length >= 1024;
+      if (compressible) c.header("Vary", "Accept-Encoding");
+      c.header("ETag", etag);
+      if (c.req.header("If-None-Match")?.split(",").some(tag => tag.trim() === etag || tag.trim() === "*")) {
+        return c.body(null, 304);
       }
       c.header("Content-Type", meta.contentType);
-      if (meta.binary) {
-        return c.body(fs.readFileSync(meta.filePath));
+      if (compressible && c.req.header("Accept-Encoding")?.split(",").some(entry =>
+        /^\s*gzip\s*(?:;\s*q\s*=\s*(?:1(?:\.0*)?|0\.\d*[1-9]\d*))?\s*$/i.test(entry))) {
+        compressed ??= gzipSync(plain, { level: 4 });
+        c.header("Content-Encoding", "gzip");
+        return c.body(compressed);
       }
-      return c.body(fs.readFileSync(meta.filePath, "utf8"));
+      return c.body(plain);
     });
   }
 

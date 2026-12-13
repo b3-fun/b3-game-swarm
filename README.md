@@ -1,6 +1,6 @@
 # Game Forge
 
-Describe a game, play it and ask for a change. Start with a blank prompt or open a two-player space race, a pirate voyage, a round of space golf or a flower memory game. Opening an example starts no agent jobs.
+Describe a game, play it and ask for a change. [Pilot a pirate ship](https://game-swarm.b3iq.app/studio) or try a two-player race without starting a build.
 
 <p align="center">
   <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-game-swarm">
@@ -18,7 +18,9 @@ Describe a game, play it and ask for a change. Start with a blank prompt or open
     </picture>
   </a></p>
 
-[![Game Forge prompt and playable examples](./assets/preview.png)](https://game-swarm.b3iq.app)
+<p align="center">
+  <a href="https://game-swarm.b3iq.app/studio"><img src="./assets/preview.png" alt="Steering a pirate ship through Corsair Cove in Game Forge’s playable 3D studio" width="1040" /></a>
+</p>
 
 ## Try a game
 

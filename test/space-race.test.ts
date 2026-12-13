@@ -59,3 +59,17 @@ test("separate steering, crossing fingers, finish, held-key protection and remat
   assert.equal(pilots[0].d,0);
   assert.equal(pilots[1].rings,0);
 });
+
+test("pilot edits follow explicit labels without swallowing unsupported requests", () => {
+  const first = spaceRaceDraft(prompt, design)!;
+  const edited = explicitRaceEdit("Make P2 red and player 1 blue with three laps", first.code)!;
+  assert.match(edited.code, /"colors":\["#66aaff","#ff5967"\]/);
+  assert.match(edited.code, /"laps":3/);
+  assert.equal(edited.players, 2);
+  assert.match(explicitRaceEdit("Pink for P2", edited.code)!.code, /"colors":\["#66aaff","#ff87c6"\]/);
+  assert.equal(explicitRaceEdit("P2 red and give P1 a shield", first.code), null);
+  assert.equal(spaceRaceBrief("Space ship race with 6 laps"), null);
+  assert.equal(spaceRaceBrief("Switch to ten laps", first.code), null);
+  const recolored = spaceRaceDraft("Make the left spaceship pink", JSON.stringify({...course, pace:350}), first.code)!;
+  assert.match(recolored.code, /"pace":270/);
+});

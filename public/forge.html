@@ -11,11 +11,14 @@
     preferDark.addEventListener("change", syncTheme);
   </script>
   <link rel="icon" href="/favicon.svg">
+  <link rel="preload" href="./manrope.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/b3iq-ui.css">
   <link rel="stylesheet" href="/forge.css">
   <link rel="stylesheet" href="/b3iq-controls.css" />
-  <script src="/b3iq-controls.js"></script>
-  <script src="/b3iq-activity.js"></script>
+  <link rel="modulepreload" href="/runner.js">
+  <link rel="modulepreload" href="/routing.js">
+  <script src="/b3iq-controls.js" defer></script>
+  <script src="/b3iq-activity.js" defer></script>
   <script type="module" src="/forge.js"></script>
 </head>
 <body>
@@ -45,7 +48,7 @@
     </form>
     <div class="foot" id="note"></div>
     <div id="examples">
-      <h2>Try a starting point</h2>
+      <h2>Play an example</h2>
       <div class="cards">
         <button data-example="sea"><img src="/sea.webp" alt=""><strong>Pirate voyage</strong><span>Steer a ship and collect treasure.</span></button>
         <button data-example="race"><img src="/race.webp" alt=""><strong>Ion Relay</strong><span>Local 2P space race.</span></button>

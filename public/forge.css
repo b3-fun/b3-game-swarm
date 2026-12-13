@@ -55,6 +55,8 @@ footer{justify-content:center;padding:20px}
 #suggestions{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 10px}
 #suggestions button,.version{border:1px solid var(--line);border-radius:16px;padding:5px 9px;background:var(--paper);font-size:12px;color:var(--sub)}
 .version{display:block;margin-top:6px}
+.version[aria-current=true]{background:var(--sel);color:var(--blue);border-color:transparent}
+.version[aria-current=true]::before{content:"▶";margin-right:6px}
 .version:hover,#suggestions button:hover{color:var(--blue)}
 .active #idea{min-height:48px;max-height:120px;font-size:15px}
 #work,dialog{background:var(--paper);border-radius:12px;border:0;box-shadow:var(--shadow);overflow:hidden;min-height:0;min-width:0;display:flex;flex-direction:column;color:var(--ink)}
@@ -134,10 +136,23 @@ h1{font-size:30px;margin-bottom:22px}
  #activity-panel.overlay:has(#building[hidden]) .ba-list{max-height:calc(100cqh - 107px)}
  #building{padding:10px 12px}
  #phase{font-size:13px}
- #draft-count{font-size:10px}
+ #draft-count{font-size:12px}
  #hint{max-height:48px}
 }
-@media(max-width:520px){#work #game-title{display:none}}
+@media(max-width:520px){
+ #work:not(:has(.three)) #game-title{display:none}
+ #work:has(.three) #game-title{display:block}
+ #work:has(.three){height:clamp(350px,50dvh,505px)}
+ #work:has(.three) #hint{display:none}
+ #work .toolbar .grow{flex:0}
+ #work .toolbar{justify-content:space-evenly}
+ #work:has(.three) .toolbar{justify-content:flex-start}
+ #work:has(.three) .toolbar .grow{flex:1}
+}
+@media(max-width:360px){
+ .active main{min-height:640px}
+ #work .btn{padding-inline:5px}
+}
 
 #send:enabled:hover { filter:brightness(1.08) }
 .brand:hover,.turn summary:hover { color:var(--blue) }
@@ -150,3 +165,9 @@ h1{font-size:30px;margin-bottom:22px}
  .cards button{align-self:start}
 }
 @media(max-width:480px){.cards button{min-height:62px}.cards{gap:10px}}
+
+@media(max-width:520px){
+ .active:has(.three) main{min-height:650px}
+ #work:not(:has(.three)) #hint{max-height:65px}
+ #suggestions{scrollbar-width:none}
+}

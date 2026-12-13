@@ -1,3 +1,4 @@
+import { gunzipSync } from "node:zlib";
 import { exportGame } from "../src/player.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -508,4 +509,31 @@ test("sand stays on the shore and blue ocean proposals are used",()=>{
   assert.equal(spec.world.ground_primary,initial);
   apply("#127e96");
   assert.equal(spec.world.ground_primary,"#127e96");
+});
+
+test("bundled scripts negotiate gzip and validate cached content without caching run state", async () => {
+  const { app, db, orchestrator } = makeTestHarness();
+  try {
+    const url = "/vendor/three/three.core.min.js";
+    const plain = await app.request(url);
+    const packed = await app.request(url, {headers: {"Accept-Encoding": "br, gzip, deflate"}});
+    assert.equal(packed.headers.get("content-encoding"), "gzip");
+    assert.equal(packed.headers.get("vary"), "Accept-Encoding");
+    const etag = packed.headers.get("etag")!;
+    assert.ok(etag);
+    assert.equal(plain.headers.get("etag"), etag);
+    const bytes = Buffer.from(await packed.arrayBuffer());
+    const original = await plain.text();
+    assert.equal(gunzipSync(bytes).toString(), original);
+    assert.ok(bytes.length < original.length / 2);
+    const cached = await app.request(url, {headers: {"If-None-Match": etag}});
+    assert.equal(cached.status, 304);
+    assert.equal(await cached.text(), "");
+    const identity = await app.request(url, {headers: {"Accept-Encoding":"gzip;q=0"}});
+    assert.equal(identity.headers.get("content-encoding"), null);
+    assert.equal((await app.request("/api/runs")).headers.get("etag"), null);
+  } finally {
+    await orchestrator.shutdown();
+    db.close();
+  }
 });

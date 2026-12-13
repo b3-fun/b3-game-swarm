@@ -37,9 +37,11 @@ function updateForm() {
   document.querySelectorAll(".version").forEach(b => b.disabled = busy);
   $("idea").placeholder = current ? "What would you change?" : "Describe a game, its rules and how it should look…";
   $("idea").maxLength = current?.three ? 300 : $("engine").value === "swarm" ? 420 : 1600;
-  $("note").textContent = $("engine").value === "swarm"
+  $("note").textContent = current?.three && !current.id
+    ? (offline ? "Edits simulate a new 3D build." : "Your first edit starts a 40-agent build.")
+    : $("engine").value === "swarm"
     ? current ? "Edit colors, speed, difficulty or weather." : "Pirate ship, drift race, Mars rover, fortress or submarine."
-    : offline ? "Offline preview · Try an example or a local space race." : "";
+    : offline ? current ? "Offline preview · Local edits only." : "Offline preview · Try an example or a local space race." : "";
 }
 let activity;
 function activityPanel(open) {
@@ -54,7 +56,7 @@ function beginActivity(three,sample) {
   $("draft-count").hidden = true;
   $("activity-toggle").hidden = !!sample;
   activity = sample ? null : window.B3Activity.start({
-    title:three ? (current?"3D live edit":"3D studio") : (current?"Canvas revision":"Canvas build"),
+    title:three ? (current?.id?"3D edit":"3D build") : (current?"Canvas revision":"Canvas build"),
     mode:offline?"demo":"live",target:$("forge-activity"),
   });
   if (activity) activity.log("Workspace",current?"Loaded the previous version":"Received your brief");
@@ -99,12 +101,18 @@ function fresh() {
   progress();
   $("idea").focus();
 }
-function fail(message, retry) {
+function fail(message, retry, sample) {
   progress();
   const turn = say(message, "error");
   if (retry) {
-    const again = create("button","Retry build","b3-btn b3-btn-raised");
-    again.onclick = () => {if (!busy && !$("idea").value.trim().length) $("idea").value = retry; $("composer").requestSubmit();};
+    const again = create("button",sample ? "Reopen example" : "Retry build","b3-btn b3-btn-raised");
+    const failedVersion = current;
+    again.onclick = () => {
+      if (busy || current !== failedVersion) return;
+      if (sample) return submit(retry, sample);
+      if (!$("idea").value.trim()) $("idea").value = retry;
+      $("composer").requestSubmit();
+    };
     turn.append(document.createElement("br"),again);
   }
   if (!current) {
@@ -115,7 +123,7 @@ function fail(message, retry) {
     $("suggestions").replaceChildren();
     suggestions(["Try a sample"], fresh);
   }
-  if (retry && !$("idea").value) $("idea").value = retry;
+  if (retry && !sample && !$("idea").value) $("idea").value = retry;
   updateForm();
 }
 function suggestions(options, action) {
@@ -143,11 +151,13 @@ function describe(v) {
   }
   if (!v.three) {
     const button = create("button", "Play version " + v.version, "version");
+    button.dataset.version = String(v.version);
     button.onclick = () => {
       if (busy) return;
       show(v);
       $("note").textContent = "Editing version " + v.version;
     };
+    if (v === current) button.setAttribute("aria-current","true");
     turn.append(button);
   }
   $("messages").scrollTop = $("messages").scrollHeight;
@@ -155,12 +165,16 @@ function describe(v) {
 function show(v) {
   $("activity-panel").classList.add("overlay");
   current = v;
+  document.querySelectorAll(".version").forEach(button => {
+    if (button.dataset.version === String(v.version)) button.setAttribute("aria-current","true");
+    else button.removeAttribute("aria-current");
+  });
   $("engine").value = v.three ? "swarm" : "canvas";
   $("game-title").textContent = v.title;
   $("hint").textContent = v.controls || "";
   for (const id of ["source","restart","save"]) $(id).hidden = !!v.three;
   $("suggestions").replaceChildren();
-  const edits = v.three ? ["Make it faster","Turn the sky orange"] :
+  const edits = v.three ? (v.voyage ? ["Red sails at sunset","Double treasure","Night storm","Time limit of 60 seconds"] : ["Make it faster","Turn the sky orange"]) :
     v.probe === "race" ? [v.players===2 ? "Solo vs CPU" : "Local two player", "Make it faster", "Sunset sky", "Two laps"] :
     ["Make it harder","Use a blue palette"];
   suggestions(edits, label => {
@@ -169,6 +183,7 @@ function show(v) {
     updateForm();
   });
   progress();
+  $("suggestions").scrollLeft = 0;
   if (v.three) return;
   player?.stop();
   $("stage").classList.remove("three");
@@ -332,8 +347,10 @@ async function submit(prompt, sample) {
     say(prompt, "me");
   }
   $("idea").value = "";
+  $("idea").blur();
   const pirate = preferStudio(prompt);
-  const three = current?.three ?? (sample === "sea" || $("engine").value === "swarm" || ($("engine").value === "auto" && pirate));
+  const three = sample ? sample === "sea" :
+    current?.three ?? ($("engine").value === "swarm" || ($("engine").value === "auto" && pirate));
   beginActivity(three,sample);
   progress(sample ? "Opening example…" : three ? "Opening the studio…" : "Preparing your game…");
   try {
@@ -341,15 +358,14 @@ async function submit(prompt, sample) {
       await openStudio();
       studio.activity = activity;
       $("building").hidden = true;
-      const v = {three:true, prompt, title:"Corsair Cove", message:"Playable example. Edit it to build your own version.", controls:"Choose Play to steer. Use the arrows to sail and Space for a burst of wind."};
+      const v = {three:true, voyage:true, prompt, title:"Corsair Cove", message:"Example · Play now or describe a change.", controls:"Choose Play to steer. Use the arrows to sail and Space for a burst of wind."};
       if (!sample) {
-        if (current && !current.id) {
-          activity.log("Studio","Building the base game");
-          const base = await runStudio("build", current.prompt);
-          current = {...current,...base};
-          activity.log("Studio","Applying your change");
-        }
-        const result = await runStudio(current?.id ? "edit" : "build", prompt);
+        // A sample has no server-side build to patch. Include the change in
+        // the first brief instead of running a base build and a second swarm.
+        const firstEdit = current && !current.id;
+        const brief = firstEdit ? prompts.sea + "\n" + prompt : prompt;
+        if (firstEdit) activity.log("Studio","Building the example with your changes");
+        const result = await runStudio(current?.id ? "edit" : "build", brief);
         Object.assign(v, result, {message:result.message || "Ready to play. Inspect the crew in the 3D studio."});
       }
       activity?.end("Ready to play");
@@ -357,7 +373,8 @@ async function submit(prompt, sample) {
       record(v);
     } else {
       const result = sample ? await fetchGame("/api/example/" + sample) : await generate(prompt, current?.code);
-      if (sample==="race") await playtest(result.code, result.probe);
+      // Bundled examples run directly inside the same isolated player.
+      // Playtesting is required for generated versions, not known fixtures.
       const version = (thread.versions.at(-1)?.version || 0) + 1;
       const message = sample==="race" ? "Local 2P · Race a friend on this screen." : sample ? "Playable example. Try changing the rules or colors." :
         current ? "Updated from version " + current.version + "." : "Ready to play.";
@@ -374,7 +391,7 @@ async function submit(prompt, sample) {
       // Retry keeps the selected engine and the original prompt.
     }
     activity?.end("Build stopped",{tone:"error"});
-    fail(error.message, prompt);
+    fail(error.message, prompt, sample);
   }
 }
 
