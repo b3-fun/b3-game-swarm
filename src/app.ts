@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import {
+  applyPromptThemeHints,
+  diffModChanges,
   calibrateFromQaResults,
   generateBlenderScript,
   getDefaultGameSpec,
@@ -175,6 +177,16 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
     }
 
     try {
+      // A sample has no stored run. Check only the requested change, not
+      // the descriptive starter text, before simulating a first remix.
+      if (config.demoMode && typeof body.remix === "string" && prompt.endsWith(body.remix)) {
+        const base = getDefaultGameSpec(classifyPromptToGenre(prompt).genre);
+        const next = structuredClone(base);
+        applyPromptThemeHints(next, body.remix, base);
+        if (!diffModChanges(base, next, body.remix).length) {
+          return c.json({ error:"unsupported_demo", detail:"No change applied." }, 422);
+        }
+      }
       const { run } = orchestrator.launchBuild({ prompt, preset_id: presetId, swarm_size: swarmSize });
       return c.json({ run }, 201);
     } catch (error) {
@@ -235,6 +247,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
       const { run } = orchestrator.launchLiveMod({
         target_run_id: targetRunId,
         mod_prompt: modPrompt,
+        branch: body.branch === true,
       });
       return c.json({ run }, 201);
     } catch (err) {
@@ -324,7 +337,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
   app.get("/api/runs/:id/export/game.html", (c) => {
     const run = db.getRun(c.req.param("id"));
     if (!run) return c.json({ error: "not_found" }, 404);
-    if (run.status !== "completed" || run.kind === "mod16") return c.json({ error: "build_required" }, 409);
+    if (run.status !== "completed") return c.json({ error: "build_required" }, 409);
     const name = run.spec.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 64).replace(/^-|-$/g, "");
     c.header("Content-Disposition", `attachment; filename="${name || "game-forge"}.html"`);
     return c.html(exportGame(run.spec));

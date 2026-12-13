@@ -467,15 +467,19 @@ function updateTopKpis(run) {
 
 function renderInfrastructureProof(run) {
   if (!run) return;
-  $("proof-vm-pill").textContent = `${run.vms_cleaned} / ${run.vms_spawned} VMs cleaned (peak ${run.peak_active_vms || 0})`;
+  const simulated = run.mode === "demo" || appState.meta?.demo_mode;
+  $("proof-vm-pill").textContent = simulated ? "Simulated · no VMs used" : `${run.vms_cleaned} / ${run.vms_spawned} VMs cleaned (peak ${run.peak_active_vms || 0})`;
   $("proof-vm-pill").setAttribute(
     "data-tone",
     run.vms_spawned > 0 && run.vms_cleaned === run.vms_spawned ? "success" : "brand",
   );
-  $("proof-summary-meta").textContent =
+  $("proof-summary-meta").textContent = simulated ? "Offline example" :
     `${run.execution_mode} · ${run.prompt_tokens.toLocaleString()} input / ${run.completion_tokens.toLocaleString()} output tokens`;
 
   const wavesEl = $("proof-waves");
+  wavesEl.previousElementSibling.textContent = simulated ? "Simulated forks" : "Sandbox forks";
+  document.querySelector(".gf-proof-qa-panel h3").textContent = simulated ? "Simulated playtests" : "Automated playtests · isolated VMs";
+  document.querySelector(".gf-proof-qa-panel th:nth-child(2)").textContent = simulated ? "Example ID" : "Firecracker VM ID";
   const lines = [];
   if (run.parent_sandbox_id) {
     lines.push(
@@ -508,7 +512,7 @@ function renderInfrastructureProof(run) {
       .map(
         (m) => `
         <div class="gf-mod-log-item">
-          <div><strong>${escapeHtml(m.prompt)}</strong> · <span class="mono">${fmtSec(m.duration_ms)} · ${m.vms_used} VMs</span></div>
+          <div><strong>${escapeHtml(m.prompt)}</strong> · <span class="mono">${fmtSec(m.duration_ms)} · ${m.vms_used} ${simulated ? "simulated VMs" : "VMs"}</span></div>
           <div>${escapeHtml(m.changes?.join(" · ") || m.summary)}</div>
           <button class="b3-btn b3-btn-raised" type="button" data-size="sm" data-mod-id="${escapeHtml(m.mod_run_id)}">Inspect agents</button>
         </div>`,
@@ -585,7 +589,7 @@ async function selectRun(runId) {
     : "Changes apply while you play";
 }
 
-async function startBuild(prompt, presetId = null) {
+async function startBuild(prompt, presetId = null, remix) {
   if (appState.isBuilding || appState.isModding) return;
   closeEventSource();
   const activity = studioActivity(false);
@@ -603,6 +607,7 @@ async function startBuild(prompt, presetId = null) {
       body: JSON.stringify({
         prompt,
         preset_id: presetId,
+        remix,
         swarm_size: appState.swarmSize,
       }),
     });
@@ -630,7 +635,9 @@ async function startBuild(prompt, presetId = null) {
   } catch (err) {
     setBuilding(false);
     $("build-overlay").hidden = true;
-    const feedback = err.message?.startsWith("Try a pirate ship")
+    const feedback = err.message?.startsWith("No change applied")
+      ? "No change applied. Try a timer, more gold, black sails or faster steering."
+      : err.message?.startsWith("Try a pirate ship")
       ? "This 3D studio supports sailing, drift, rover, fortress or submarine games. Try Canvas for other ideas."
       : "Could not start the 3D build. Try again shortly.";
     activity.finish("3D build could not start", "error");
@@ -657,7 +664,7 @@ async function startLiveMod(modPrompt) {
     const res = await fetch(`/api/runs/${encodeURIComponent(appState.activeRun.id)}/mod`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ mod_prompt: modPrompt }),
+      body: JSON.stringify({ mod_prompt: modPrompt, branch: embedded }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Live mod failed");
@@ -873,7 +880,7 @@ function streamRunEvents(runId, isMod, activity) {
     log("edit", "Browser", "Applied changes to the 3D scene", "Kept the current game loaded", "success");
     appState.audio.updateSpec(payload.spec.audio);
     appState.audio.playModMorph();
-    if (matchMedia("(max-width:700px)").matches) {
+    if (!embedded && matchMedia("(max-width:700px)").matches) {
       $("mod-input").blur();
       document.querySelector(".gf-viewport-card").scrollIntoView({block: "start"});
     }
@@ -906,9 +913,10 @@ function streamRunEvents(runId, isMod, activity) {
 
     if (isMod) {
       // A late or reconnected event stream can deliver only the completed snapshot.
-      // Apply it once and keep the parent build selected for the next request.
+      // The composer follows the new revision. Standalone Studio patches in place.
       const spec = payload.run?.spec;
       showPatch({spec, mod_entry: spec?.mod_history?.find(m => m.mod_run_id === runId)});
+      if (embedded) appState.activeRun = run;
       appState.isModding = false;
       appState.engine.pauseVoyage = false;
       $("history-select").disabled = false;
@@ -921,7 +929,7 @@ function streamRunEvents(runId, isMod, activity) {
       }
       done();
       if (embedded && appState.activeRun?.spec?.voyage) $("game-canvas").focus({preventScroll:true});
-      notifyForge("edited", appState.activeRun?.spec?.mod_history?.at(-1)?.summary);
+      notifyForge("edited", appState.activeRun?.spec?.mod_history?.at(-1)?.changes?.join(" · "));
       void refreshRunsList().catch(() => {});
       setLiveStatus(`Live · ${appState.meta?.model || "b3os/default"} · 0 active VMs`, "live");
       return;
@@ -945,7 +953,7 @@ function streamRunEvents(runId, isMod, activity) {
 
     done();
     if (embedded && finalRun.spec?.voyage) $("game-canvas").focus({preventScroll:true});
-    notifyForge("built", finalRun.spec?.voyage ? `${finalRun.spec.mission_objective}. Choose Play or press an arrow to take the helm.` : "");
+    notifyForge("built", finalRun.spec?.mission_objective || "");
     await refreshRunsList().catch(() => {});
   });
 
@@ -1169,10 +1177,58 @@ async function boot() {
   if (previous) await selectRun(previous.id);
   if (!appState.activeRun) showExample(appState.meta.presets.find(p => p.id === "pirate-voyage") || appState.meta.presets[0]);
   if (embedded) {
-    window.frameElement.studio = { build: startBuild, edit: startLiveMod, load: async id => {
-      await selectRun(id);
-      if (appState.activeRun?.id !== id) throw new Error("This build is no longer available.");
-    }};
+    const proof = $("proof-drawer");
+    proof.setAttribute("popover","auto");
+    proof.addEventListener("toggle", () => {
+      if (!proof.open) proof.hidePopover();
+    });
+    window.frameElement.studio = {
+      remix({brief,change}) { return startBuild(brief, null, change); },
+      proof() { proof.open = true; proof.showPopover(); },
+      build: startBuild, edit: startLiveMod,
+      async load(id) {
+        if (!id) return showExample(appState.meta.presets.find(p => p.id === "pirate-voyage"));
+        await selectRun(id);
+        if (appState.activeRun?.id !== id) throw new Error("This build is no longer available.");
+      },
+      inspect(index) {
+        const run = appState.activeRun;
+        if (run) renderAgent(index, run.agents, run);
+      },
+      suggestions() {
+        const spec = appState.activeRun?.spec || appState.meta.examples["pirate-voyage"];
+        if (!spec.voyage) return ["Make it faster","Turn the sky orange"];
+        return [
+          spec.assets.hero.accent_color === "#ce272f" ? "Purple sails" : "Red sails at sunset",
+          spec.voyage.treasure_spacing > 7 ? "Double treasure" : "More islands",
+          spec.world.weather === "neon_rain" ? "Clear skies" : "Night storm",
+          spec.voyage.time_limit_s ? "Remove the timer" : "Time limit of 60 seconds"
+        ];
+      },
+      report() {
+        const r = appState.activeRun;
+        if (!r) return null;
+        return {
+          mode: r.mode, tested: r.qa_total_count, passed: r.qa_passed_count,
+          released: r.vms_cleaned, spawned: r.vms_spawned,
+          teams: Object.entries(STUDIO_TEAMS).map(([id, team]) => ({
+            ...team, agents:r.agents.map((a,index) => ({...a,index})).filter(a => a.dept_id === id)
+              .map(({index,role_title}) => ({index, label:role_title}))
+          })).filter(t => t.agents.length),
+        };
+      },
+      save() { $("save-game").click(); },
+      preview() {
+        const { renderer, scene, camera } = appState.engine;
+        if (!renderer.domElement.width || !renderer.domElement.height) return;
+        renderer.render(scene, camera);
+        const thumb = document.createElement("canvas");
+        thumb.width=384;
+        thumb.height=Math.round(384 * renderer.domElement.height / renderer.domElement.width);
+        thumb.getContext("2d").drawImage(renderer.domElement, 0, 0, thumb.width, thumb.height);
+        return thumb.toDataURL("image/jpeg", .80);
+      }
+    };
     notifyForge("ready");
   }
 }

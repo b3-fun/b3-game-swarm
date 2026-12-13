@@ -555,3 +555,18 @@ test("literal counts apply only to the named fixed collection",async t=>{
   assert.equal(calls.length,2);
   assert.match(calls[1].messages.at(-1)!.content,/exactly 4 distinct pieces/);
 });
+
+test("offline remixes honor card and planet counts and suggest meaningful next edits", async t => {
+  const {post,calls} = setup(t, () => { throw Error("unexpected inference"); }, true);
+  const memory = await (await post({prompt:"Flower memory with eight pairs"})).json() as FreeformGame;
+  assert.match(memory.code, /difficulty=8/);
+  assert.ok(memory.remix?.includes("Make it easier"));
+  const fewer = await (await post({prompt:"Use 8 cards and change to blue",previous:memory.code})).json() as FreeformGame;
+  assert.match(fewer.code,/pairs #4556d8 4/);
+  assert.ok(fewer.remix?.includes("Make it harder"));
+  const invalid = await post({prompt:"Use 20 pairs", previous:fewer.code});
+  assert.equal(invalid.status,422);
+  const golf = await (await post({prompt:"Space golf with three planets"})).json() as FreeformGame;
+  assert.match(golf.code, /difficulty=3/);
+  assert.equal(calls.length,0);
+});

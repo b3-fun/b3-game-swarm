@@ -971,54 +971,26 @@ body {
 .gf-time-track span { background:#204bfa; }
 #sample-badge { white-space:nowrap; }
 
-/* The parent composer owns navigation and editing when embedded. */
-.embedded :is(.gf-topbar, .gf-launch, #sample-tip, #mod-form, #mod-chips, .gf-mod-title, #mod-count, .gf-controls-hint) {display:none !important}
-.embedded .gf-shell {padding:0;gap:8px;width:100%;max-width:none}
-.embedded .gf-main {gap:8px}
-.embedded .gf-viewport-card {border:0;box-shadow:none}
-.embedded .gf-canvas-wrap {max-height:62vh}
-.embedded #mod-card:has(#inspect-mod[hidden]) {display:none}
-.embedded #mod-card {padding:6px 10px}
-.embedded .gf-mod-status {flex:1 1 180px}
-@media (any-pointer:coarse) {
-  .embedded .gf-canvas-wrap {max-height:min(62vh, max(160px, 100vh - 151px))}
+/* The embedded game fills its slot. The composer's side rail owns
+   revisions, downloads and inspection, including in portrait. */
+.embedded :is(.gf-topbar, .gf-launch, #sample-tip, #mod-card, .gf-side-col, .gf-controls-hint, .gf-hud-title-row, #save-game) {display:none !important}
+.embedded .gf-shell,.embedded .gf-main,.embedded .gf-stage-col{display:block;width:100%;max-width:none;padding:0}
+.embedded .gf-viewport-card{height:100dvh;padding:0;border:0;box-shadow:none;display:flex;flex-direction:column;border-radius:0}
+.embedded .gf-canvas-wrap{order:-1;flex:1;height:auto;max-height:none;min-height:0}
+.embedded .gf-playbar{padding:7px;box-shadow:none;border:0;margin:0;justify-content:flex-end}
+.embedded .gf-hud-tr{flex-wrap:nowrap;gap:6px}
+.embedded .gf-game-footer{position:absolute;bottom:7px;left:6px;height:32px;padding:0}
+.embedded .gf-hud-tr > .b3-btn{font-size:12px}
+@media (max-width:690px) {
+  .embedded .gf-hud-tr{width:100%}
+  .embedded .gf-hud-tr > .b3-btn{padding-inline:5px;min-width:28px}
+  .embedded .gf-game-footer{position:static;height:auto;padding:0 5px;font-size:12px}
+  .embedded .gf-playbar{padding:5px}
 }
-.embedded .gf-hud-title {display:none}
-/* A free example has no agent list. Give the playable scene the room
-   that the build inspector uses when there is a real run. */
-.embedded:has(#sample-badge:not([hidden])) .gf-main { grid-template-columns:minmax(0,1fr); }
-.embedded:has(#sample-badge:not([hidden])) .gf-side-col { display:none; }
-.embedded:has(#sample-badge:not([hidden])) .gf-canvas-wrap {
-  height:max(160px,100dvh - 92px);max-height:none;
+@media (any-pointer:coarse){
+  .embedded .gf-game-footer{position:static;height:auto;padding:0 5px;font-size:12px}
+  .embedded .gf-hud-tr{width:100%}
 }
-@media (max-width:700px) {
-  .embedded .gf-hud-title-row {display:none}
-  .embedded .gf-playbar {padding:6px}
-  .embedded .gf-hud-tr {flex-wrap:nowrap}
-  .embedded .gf-hud-tr > .b3-btn {padding-inline:5px;min-width:28px}
-  .embedded .gf-hud-tr #save-game svg{display:none}
-}
-@media (any-pointer:coarse) {
-  .embedded:has(#sample-badge:not([hidden])) .gf-canvas-wrap {height:max(152px,100dvh - 143px)}
-}
-@media (max-width:345px) {
-  .embedded .gf-hud-tr #autopilot-btn svg{display:none}
-  .embedded .gf-hud-tr > .b3-btn {padding-inline:3px}
-}
-
-
-.voyage-outcome:not([hidden]) {
-  display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap;
-  position:absolute; left:50%; bottom:10%; transform:translateX(-50%);
-  width:max-content; max-width:95%; padding:10px 14px; color:white;
-  background:var(--gf-hud-bg); border:1px solid var(--gf-hud-border);
-  border-radius:14px; backdrop-filter:blur(12px); font-size:15px;
-}
-#hud-wave[data-urgent="true"] { color:#ffba76; }
-
-.gf-agent-body summary:hover,.gf-proof-summary:hover { color:var(--hp4-accent-text); }
-.gf-agent-dot:active,.gf-dept-name:active { opacity:.72; }
-
-@media (max-width:700px) {
-  #prompt-input, #mod-input { font-size:16px; }
-}
+.embedded #proof-drawer[popover] {width:calc(100% - 24px);max-height:calc(100dvh - 22px);margin:auto;padding:0;overflow:auto}
+.embedded #proof-drawer[popover]::backdrop {background:rgb(16 20 28 / .35)}
+.embedded #proof-drawer[popover]:not(:popover-open){display:none}

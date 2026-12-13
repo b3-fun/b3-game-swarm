@@ -1,5 +1,5 @@
 // This function is also serialized into the standalone file. Keep it self-contained.
-export function mountGame(container, code, { onReady, onError, probe = false } = {}) {
+export function mountGame(container, code, { onReady, onError, onPreview, probe = false } = {}) {
   // The only execution of generated source is in this dedicated worker. The
   // program is sent as data, never interpolated into trusted JS or HTML.
   function gameWorker() {
@@ -289,6 +289,17 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
           if (!ready && data === "painted") {
             ready = true;
             host.postMessage("ready");
+            // Capture only a rendered frame. The untrusted worker has no host channel.
+            if (event.data.preview) setTimeout(() => {
+              if (ended) return;
+              try {
+                const thumb = document.createElement("canvas");
+                thumb.width = 384;
+                thumb.height = 216;
+                thumb.getContext("2d").drawImage(canvas,0,0,384,216);
+                host.postMessage({ preview:thumb.toDataURL("image/jpeg",.8) });
+              } catch { /* A thumbnail is optional. Keep playing. */ }
+            }, 240);
           }
           if (data === "loaded") draw(performance.now());
           else tick = requestAnimationFrame(draw);
@@ -336,6 +347,8 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
       clearTimeout(timer);
       if (data?.error) return fail(data.error);
       if (probe && data?.checked) return onReady?.(data);
+      if (typeof data?.preview === "string" && data.preview.length < 90000 &&
+        data.preview.startsWith("data:image/jpeg;base64,")) return onPreview?.(data.preview);
       if (data === "ready") {
         if (!probe && (document.activeElement === document.body || document.activeElement?.tagName === "BUTTON")) {
           frame.focus({ preventScroll: true });
@@ -346,7 +359,7 @@ export function mountGame(container, code, { onReady, onError, probe = false } =
     const policy = `default-src 'none'; script-src 'nonce-${nonce}' 'unsafe-eval'; style-src 'nonce-${nonce}'; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'`;
     frame.onload = () => {
       frame.onload = null;
-      frame.contentWindow.postMessage({ source: String(code), probe }, "*", [port2]);
+      frame.contentWindow.postMessage({ source: String(code), probe, preview: !probe && !!onPreview }, "*", [port2]);
     };
     frame.srcdoc = `<!doctype html><html lang="en"><head>
       <meta http-equiv="Content-Security-Policy" content="${policy}">

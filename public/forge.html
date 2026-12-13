@@ -34,7 +34,6 @@
     <div id="welcome">
       <h1>What do you want to play?</h1>
     </div>
-    <div id="messages" aria-label="Conversation" aria-live="polite" role="log"></div>
     <div id="suggestions" hidden></div>
     <form id="composer">
       <b3-textarea autofocus id="idea" rows="3" maxlength="1600" aria-label="Game prompt" placeholder="Describe a game, its rules and how it should look…"></b3-textarea>
@@ -50,16 +49,16 @@
     <div id="examples">
       <h2>Play an example</h2>
       <div class="cards">
-        <button data-example="sea"><img src="/sea.webp" alt=""><strong>Pirate voyage</strong><span>Steer a ship and collect treasure.</span></button>
-        <button data-example="race"><img src="/race.webp" alt=""><strong>Ion Relay</strong><span>Local 2P space race.</span></button>
-        <button data-example="orbit"><img src="/orbit.webp" alt=""><strong>Space golf</strong><span>Bend a shot around a planet.</span></button>
-        <button data-example="pairs"><img src="/pairs.webp" alt=""><strong>Flower memory</strong><span>Find all six matching pairs.</span></button>
+        <button data-example="sea"><img src="/sea.webp" alt=""><span class="play-example"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M6 3.5 16 10 6 16.5Z"/></svg>Play</span><strong>Pirate voyage</strong><span>Steer a ship and collect treasure.</span></button>
+        <button data-example="race"><img src="/race.webp" alt=""><span class="play-example"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M6 3.5 16 10 6 16.5Z"/></svg>Play</span><strong>Ion Relay</strong><span>Local 2P space race.</span></button>
+        <button data-example="orbit"><img src="/orbit.webp" alt=""><span class="play-example"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M6 3.5 16 10 6 16.5Z"/></svg>Play</span><strong>Space golf</strong><span>Bend a shot around a planet.</span></button>
+        <button data-example="pairs"><img src="/pairs.webp" alt=""><span class="play-example"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M6 3.5 16 10 6 16.5Z"/></svg>Play</span><strong>Flower memory</strong><span>Find all six matching pairs.</span></button>
       </div>
     </div>
   </section>
   <section class="b3-card" id="work" hidden aria-label="Playable preview">
     <div class="toolbar b3-panel-head">
-      <strong id="game-title">New game</strong>
+      <strong id="game-title">New game</strong><span id="playing"></span>
       <div class="grow"></div>
       <button class="btn" id="activity-toggle" aria-controls="activity-panel" aria-expanded="false" hidden><svg viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Activity</button>
       <button class="btn" id="restart" hidden>Restart</button>
@@ -67,15 +66,25 @@
       <button class="btn b3-btn b3-btn-raised" id="save" hidden>Save game</button>
       <button class="btn" id="expand" title="Full screen" aria-label="Full screen"><svg viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>
     </div>
-    <div id="stage"><div id="mount"></div><div id="activity-panel" hidden>
+    <div id="stage"><div id="mount"></div></div>
+    <p id="hint"></p>
+  </section>
+  <aside id="timeline" aria-label="Game versions" hidden>
+    <div id="activity-panel" hidden>
         <div id="building" class="b3-card" hidden>
           <div id="phase"><span class="forge-indicator" aria-hidden="true"></span><span id="progress" role="status"></span></div>
           <div id="draft-count" hidden></div>
         </div>
         <div id="forge-activity"></div>
-      </div></div>
-    <p id="hint"></p>
-  </section>
+    </div>
+    <div id="messages" aria-live="polite" role="log"></div>
+    <div id="versions" hidden>
+      <div class="rail-title"><h2>Versions</h2><button class="btn" id="compare" hidden>Compare</button></div>
+      <div id="history"></div>
+      <div id="details"></div>
+      <div id="crew"></div>
+    </div>
+  </aside>
 </main>
 <footer><span>Built on B3IQ</span><span aria-hidden="true">·</span><a href="/studio">Open 3D studio ↗</a></footer>
 <dialog id="modal">

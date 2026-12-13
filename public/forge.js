@@ -28,14 +28,23 @@ function history() {
 function remember() {
   const entries = [thread, ...history().filter(t => t.id !== thread.id)].slice(0, 8);
   try { localStorage.setItem(storageKey, JSON.stringify(entries)); }
-  catch { $("note").textContent = "Browser storage unavailable. Save your game before leaving."; }
+  catch {
+    // Keep playable code and run IDs even when the browser is short on space.
+    try { localStorage.setItem(storageKey,JSON.stringify(entries,(key,val)=>key==="preview" ? undefined : val)); }
+    catch { $("note").textContent = "Browser storage unavailable. Save your game before leaving."; }
+  }
 }
 function updateForm() {
   $("send").disabled = busy || !$("idea").value.trim();
   $("engine").disabled = busy || !!current;
+  $("compare").disabled = busy;
+  $("save").disabled = busy && !!current?.three;
+  $("idea").rows = current ? 1 : 3;
+  $("composer").classList.toggle("remixing", !!current);
+  document.querySelectorAll("#crew button").forEach(b => b.disabled = busy);
   for (const id of ["home","recent","fresh"]) $(id).disabled = busy;
   document.querySelectorAll(".version").forEach(b => b.disabled = busy);
-  $("idea").placeholder = current ? "What would you change?" : "Describe a game, its rules and how it should look…";
+  $("idea").placeholder = current ? "Remix V" + current.version + " — what would you change?" : "Describe a game, its rules and how it should look…";
   $("idea").maxLength = current?.three ? 300 : $("engine").value === "swarm" ? 420 : 1600;
   $("note").textContent = current?.three && !current.id
     ? (offline ? "Edits simulate a new 3D build." : "Your first edit starts a 40-agent build.")
@@ -47,12 +56,12 @@ let activity;
 function activityPanel(open) {
   $("activity-panel").hidden = !open;
   $("activity-toggle").setAttribute("aria-expanded",String(open));
-  if (open && activity && !busy) activity.show();
+  if (open && activity && !busy) { activity.show(); $("activity-panel").scrollIntoView({block:"nearest"}); }
 }
 $("activity-toggle").onclick = () => activityPanel($("activity-panel").hidden);
 function beginActivity(three,sample) {
   $("forge-activity").hidden = !!sample;
-  $("activity-panel").classList.toggle("overlay",!!current || three);
+  $("timeline").scrollTop = 0;
   $("draft-count").hidden = true;
   $("activity-toggle").hidden = !!sample;
   activity = sample ? null : window.B3Activity.start({
@@ -75,12 +84,13 @@ function progress(label = "") {
 function say(text, className = "") {
   const el = create("div", text, B3UI.cn("turn", className));
   $("messages").append(el);
+  if (className === "error") el.scrollIntoView({block:"nearest"});
   $("messages").scrollTop = $("messages").scrollHeight;
   return el;
 }
 function activate() {
   document.body.classList.add("active");
-  $("work").hidden = false;
+  $("timeline").hidden = $("work").hidden = false;
   thread ??= { id: crypto.randomUUID(), versions: [] };
 }
 function fresh() {
@@ -92,7 +102,12 @@ function fresh() {
   $("mount").replaceChildren();
   $("stage").classList.remove("three");
   document.body.classList.remove("active");
-  $("work").hidden = true;
+  $("timeline").hidden = $("versions").hidden = $("work").hidden = true;
+  $("history").replaceChildren();
+  $("details").replaceChildren();
+  $("crew").replaceChildren();
+  $("compare").hidden = true;
+  $("playing").textContent = "";
   $("messages").replaceChildren();
   $("hint").textContent = $("idea").value = "";
   $("game-title").textContent = "New game";
@@ -133,61 +148,199 @@ function suggestions(options, action) {
     $("suggestions").append(button);
   }
 }
+
 function record(v) {
-  thread.versions.push(v);
-  thread.versions = thread.versions.slice(-8);
+  v.version = (thread.versions.at(-1)?.version || 0) + 1;
+  v.parent = current?.version;
+  thread.versions = [...thread.versions,v].slice(-8);
   thread.title = v.title;
+  show(v);
+}
+
+function thumbnail(v) {
+  const slot = create("span","","thumb");
+  if (/^data:image\/jpeg;base64,/.test(v.preview)) {
+    const image = create("img","");
+    image.alt = "";
+    image.src = v.preview;
+    slot.append(image);
+  } else slot.textContent = "V" + v.version;
+  return slot;
+}
+function capture(v, data) {
+  if (!data || current !== v || v.preview) return;
+  v.preview = data;
+  const slot = $("history").querySelector(".version[aria-current] .thumb");
+  slot?.replaceWith(thumbnail(v));
   remember();
-  describe(v);
 }
-function describe(v) {
-  const turn = say("");
-  turn.append(create("b", v.title), document.createTextNode(v.message));
-  if (v.steps?.length) {
-    const details = create("details", "");
-    details.append(create("summary", "Build details"));
-    for (const s of v.steps) details.append(create("p", s.role + " · " + s.summary));
-    turn.append(details);
+function renderHistory(v) {
+  $("versions").hidden = false;
+  $("compare").hidden = thread.versions.length < 2;
+  $("history").replaceChildren();
+  for (const item of [...thread.versions].reverse()) {
+    const selected = item === v;
+    const button = create("button", "", B3UI.cn("version",selected && "selected"));
+    button.dataset.version = item.version;
+    button.setAttribute("aria-label","Play version " + item.version + ". " + item.prompt);
+    button.title = item.prompt;
+    if (selected) button.setAttribute("aria-current","true");
+    const title = item.sample ? "Original example" : item.parent ? "From V" + item.parent : "Original brief";
+    const copy = create("span","","version-copy");
+    copy.append(create("strong","V" + item.version),create("small",title),create("span",item.prompt));
+    button.append(thumbnail(item),copy);
+    button.onclick = () => { if (!busy && !selected) void restore(item); };
+    $("history").append(button);
   }
-  if (!v.three) {
-    const button = create("button", "Play version " + v.version, "version");
-    button.dataset.version = String(v.version);
-    button.onclick = () => {
-      if (busy) return;
-      show(v);
-      $("note").textContent = "Editing version " + v.version;
+  const selection = $("history").querySelector("[aria-current]");
+  if (selection) {
+    const box = $("history").getBoundingClientRect();
+    const row = selection.getBoundingClientRect();
+    $("history").scrollBy(row.left-box.left-2,row.top-box.top-2);
+  }
+  const details = $("details");
+  const mode = v.sample ? "Example" : v.mode === "demo" ? "Demo" : v.mode === "live" ? "Live" : "";
+  details.replaceChildren(create("h2", [v.three ? "3D" : "Canvas",mode].filter(Boolean).join(" · ")),
+    create("p",v.prompt));
+  if (v.message) details.append(create("p",v.message,"muted"));
+  for (const s of v.steps || []) {
+    if (s.role === "Local example") continue;
+    const row = create("p","","step");
+    row.append(create("b",s.role),document.createTextNode(s.summary));
+    details.append(row);
+  }
+  const crew = $("crew");
+  crew.replaceChildren();
+  const report = v.three && studio.studio.report();
+  if (!report) return;
+  const { mode:runMode,teams,passed,tested,released,spawned } = report;
+  const count = teams.reduce((total,t) => total + t.agents.length,0);
+  crew.append(create("h2", (runMode === "demo" ? "Simulated crew" : "Studio crew") + " · " + count));
+  const metrics = [tested && passed+"/"+tested+" crash-free tests",runMode==="live" && spawned && released+"/"+spawned+" VMs released"];
+  crew.append(create("p",metrics.filter(Boolean).join(" · "),"muted"));
+  for (const t of teams) {
+    const row = create("button","","team");
+    const icon = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    const path = document.createElementNS(icon.namespaceURI,"path");
+    icon.setAttribute("viewBox","0 0 24 24");
+    path.setAttribute("d",t.shape);
+    icon.append(path);
+    row.append(icon,create("span",t.name),create("small",t.agents.length+"  ›"));
+    row.setAttribute("aria-haspopup","dialog");
+    row.onclick = () => {
+      $("work").scrollIntoView({block:"nearest"});
+      studio.studio.inspect(t.agents[0].index);
     };
-    if (v === current) button.setAttribute("aria-current","true");
-    turn.append(button);
+    crew.append(row);
   }
-  $("messages").scrollTop = $("messages").scrollHeight;
+  const proof = create("button","Run details and exports","btn proof");
+  proof.onclick = () => {
+    $("work").scrollIntoView({block:"nearest"});
+    studio.studio.proof();
+  };
+  crew.append(proof);
 }
+async function restore(v) {
+  if (busy) return;
+  $("messages").replaceChildren();
+  $("activity-toggle").hidden = true;
+  activity = null;
+  if (v.three) {
+    progress("Opening V" + v.version + "…");
+    try {
+      const api = await openStudio();
+      await api.load(v.id);
+    } catch {
+      renderHistoryUnavailable();
+      fail("That 3D build is unavailable. Try another saved version.");
+      // Even if the latest build has expired, the earlier ones can still load.
+      $("versions").hidden = false;
+      return;
+    }
+  }
+  show(v);
+}
+function renderHistoryUnavailable() {
+  if (current || !$("versions").hidden) return;
+  $("versions").hidden = false;
+  for (const item of thread.versions) {
+    const b = create("button","Open V" + item.version,"btn version");
+    b.onclick = () => restore(item);
+    $("history").append(b);
+  }
+}
+$("compare").onclick = () => {
+  const list = modal("Compare versions");
+  const other = thread.versions.find(item => item.version === current.parent)
+    || thread.versions.findLast(item => item !== current);
+  const grid = create("div","","compare-grid");
+  const render = partner => {
+    grid.replaceChildren();
+    for (const item of [partner,current]) {
+      const card = create("div","","compare-card");
+      const button = create("button",item === current ? "Keep playing" : "Play V" + item.version,"b3-btn b3-btn-raised");
+      button.onclick = () => { $("modal").close(); if (item !== current) void restore(item); };
+      card.append(thumbnail(item),create("h2","V"+item.version+(item === current ? " · Playing" : "")),
+        create("p",item.prompt),create("p",item.message,"muted"),button);
+      grid.append(card);
+    }
+  };
+  if (thread.versions.length > 2) {
+    const nav = create("div","","switcher");
+    nav.append(create("span","Compare V"+current.version+" with"));
+    for (const item of thread.versions.filter(t => t !== current)) {
+      const b = create("button","V"+item.version,"btn");
+      b.setAttribute("aria-pressed",String(item===other));
+      b.onclick = () => {
+        for (const el of nav.querySelectorAll("button")) el.setAttribute("aria-pressed",String(el===b));
+        render(item);
+      };
+      nav.append(b);
+    }
+    list.append(nav);
+  }
+  list.append(grid);
+  render(other);
+};
 function show(v) {
-  $("activity-panel").classList.add("overlay");
   current = v;
-  document.querySelectorAll(".version").forEach(button => {
-    if (button.dataset.version === String(v.version)) button.setAttribute("aria-current","true");
-    else button.removeAttribute("aria-current");
-  });
+  thread.selected = v.version;
+  $("messages").replaceChildren();
+  $("playing").textContent = "V" + v.version;
+  renderHistory(v);
+  $("timeline").scrollTop = 0;
+  if (document.activeElement !== $("idea")) window.scrollTo(0,0);
   $("engine").value = v.three ? "swarm" : "canvas";
   $("game-title").textContent = v.title;
   $("hint").textContent = v.controls || "";
-  for (const id of ["source","restart","save"]) $(id).hidden = !!v.three;
+  $("save").hidden = false;
+  for (const id of ["source","restart"]) $(id).hidden = !!v.three;
   $("suggestions").replaceChildren();
-  const edits = v.three ? (v.voyage ? ["Red sails at sunset","Double treasure","Night storm","Time limit of 60 seconds"] : ["Make it faster","Turn the sky orange"]) :
-    v.probe === "race" ? [v.players===2 ? "Solo vs CPU" : "Local two player", "Make it faster", "Sunset sky", "Two laps"] :
-    ["Make it harder","Use a blue palette"];
-  suggestions(edits, label => {
-    $("idea").value = label;
-    $("idea").focus();
+  const edits = v.three ? studio.studio.suggestions() :
+    v.remix || (v.probe === "race" ? [v.players===2 ? "Solo vs CPU" : "Local two player", "Make it faster", "Sunset sky", "Two laps"] :
+    ["Make it harder","Use a blue palette"]);
+  suggestions(edits.filter(label => label !== v.prompt), label => {
+    const input = $("idea");
+    const next = [input.value.trim(), label].filter(Boolean).join(". ");
+    if (next.length <= input.maxLength) input.value = next;
+    else { $("note").textContent = "Shorten the prompt to add this change."; return; }
+    input.focus();
     updateForm();
   });
   progress();
+  remember();
   $("suggestions").scrollLeft = 0;
-  if (v.three) return;
+  if (v.three) {
+    if (!v.preview) setTimeout(() => {
+      if (current !== v) return;
+      try { capture(v,studio.studio.preview()); } catch { /* Replay still works without a thumbnail. */ }
+    }, 350);
+    return;
+  }
   player?.stop();
   $("stage").classList.remove("three");
   player = mountGame($("mount"), v.code, {
+    onPreview: v.preview ? undefined : data => capture(v,data),
     onError: message => {
       if (current !== v) return;
       $("hint").textContent = "This version couldn’t run. Try an edit or open an earlier version.";
@@ -339,13 +492,8 @@ async function runStudio(action, prompt) {
 async function submit(prompt, sample) {
   if (!prompt || busy) return;
   activate();
-  const prior = $("messages").lastElementChild;
-  if (prior?.classList.contains("error") && prior.previousElementSibling?.classList.contains("me")
-      && prior.previousElementSibling.textContent === prompt) {
-    prior.remove();
-  } else {
-    say(prompt, "me");
-  }
+  $("messages").replaceChildren();
+  say(prompt, "me");
   $("idea").value = "";
   $("idea").blur();
   const pirate = preferStudio(prompt);
@@ -358,32 +506,31 @@ async function submit(prompt, sample) {
       await openStudio();
       studio.activity = activity;
       $("building").hidden = true;
-      const v = {three:true, voyage:true, prompt, title:"Corsair Cove", message:"Example · Play now or describe a change.", controls:"Choose Play to steer. Use the arrows to sail and Space for a burst of wind."};
+      const v = {three:true, voyage:true, sample, prompt, title:"Corsair Cove", message:"Free to play. Remix the voyage below.", controls:"Choose Play to steer. Use the arrows to sail and Space for a burst of wind."};
       if (!sample) {
         // A sample has no server-side build to patch. Include the change in
         // the first brief instead of running a base build and a second swarm.
         const firstEdit = current && !current.id;
         const brief = firstEdit ? prompts.sea + "\n" + prompt : prompt;
         if (firstEdit) activity.log("Studio","Building the example with your changes");
-        const result = await runStudio(current?.id ? "edit" : "build", brief);
-        Object.assign(v, result, {message:result.message || "Ready to play. Inspect the crew in the 3D studio."});
+        const result = firstEdit ? await runStudio("remix", {brief,change:prompt})
+          : await runStudio(current?.id ? "edit" : "build", brief);
+        Object.assign(v, result, {mode:studio.studio.report()?.mode, message:result.message || ""});
       }
       activity?.end("Ready to play");
-      show(v);
       record(v);
     } else {
       const result = sample ? await fetchGame("/api/example/" + sample) : await generate(prompt, current?.code);
       // Bundled examples run directly inside the same isolated player.
       // Playtesting is required for generated versions, not known fixtures.
-      const version = (thread.versions.at(-1)?.version || 0) + 1;
-      const message = sample==="race" ? "Local 2P · Race a friend on this screen." : sample ? "Playable example. Try changing the rules or colors." :
-        current ? "Updated from version " + current.version + "." : "Ready to play.";
-      const v = {...result, prompt, version, message};
+      const v = {...result, prompt, sample, message: result.steps?.find(s=>s.role==="Local example")?.summary || ""};
       activity?.end("Ready to play");
-      show(v);
       record(v);
     }
   } catch (error) {
+    if (current?.three && studio?.studio) {
+      try { await studio.studio.load(current.id); } catch { $("save").hidden = true; }
+    }
     if (!current) {
       studio = null;
       $("mount").replaceChildren();
@@ -412,16 +559,11 @@ $("recent").onclick = () => {
       fresh();
       activate();
       thread = entry;
-      for (const v of entry.versions) { say(v.prompt, "me"); describe(v); }
-      const v = entry.versions.at(-1);
-      if (v.three) {
-        progress("Opening game…");
-        try {
-          const api = await openStudio();
-          if (v.id) await api.load(v.id);
-        } catch (e) { fail(e.message); return; }
-      }
-      show(v);
+      // Older studio records updated a single ID in place. Keep only the
+      // last such snapshot rather than offering duplicate restore targets.
+      entry.versions = entry.versions.filter((v,i,list) => !v.three || !v.id || list.findLastIndex(t => t.id === v.id) === i);
+      entry.versions.forEach((v,i) => v.version ??= i + 1);
+      await restore(entry.versions.find(item => item.version === entry.selected) || entry.versions.at(-1));
     };
   }
   if (!list.childElementCount) list.append(create("p","Your last eight games will appear here."));
@@ -431,6 +573,7 @@ $("home").onclick = $("fresh").onclick = fresh;
 $("source").onclick = () => modal("Game code").append(create("pre",current.code));
 $("restart").onclick = () => player?.restart();
 $("save").onclick = () => {
+  if (current.three) return studio.studio.save();
   const html = standaloneGame(current.code, current.title, current.controls);
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([html], {type:"text/html"}));

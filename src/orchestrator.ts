@@ -84,6 +84,8 @@ const NO_MOD_CHANGE = "No change applied. Try a different speed, weather or colo
 export interface LaunchModInput {
   target_run_id: string;
   mod_prompt: string;
+  /** Preserve the selected build when editing from the versioned workspace. */
+  branch?: boolean;
 }
 
 export class GameSwarmOrchestrator {
@@ -336,7 +338,7 @@ export class GameSwarmOrchestrator {
     const controller = new AbortController();
     this.#runningControllers.set(runId, controller);
 
-    const completion = this.#executeSwarm(run, roster, targetRun, controller.signal)
+    const completion = this.#executeSwarm(run, roster, targetRun, controller.signal, input.branch)
       .catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
         this.#db.updateRun(runId, {
@@ -470,6 +472,7 @@ export class GameSwarmOrchestrator {
     roster: readonly AgentRoleDef[],
     modTargetRun: GameRunRecord | null,
     signal: AbortSignal,
+    branch = false,
   ): Promise<GameRunRecord> {
     await this.#runGate.acquire(signal);
     const runStart = performance.now();
@@ -986,7 +989,7 @@ export class GameSwarmOrchestrator {
           changes,
         };
         run.spec.mod_history = [...(run.spec.mod_history ?? []), modEntry].slice(-12);
-        this.#db.updateRun(modTargetRun.id, {
+        if (!branch) this.#db.updateRun(modTargetRun.id, {
           spec: run.spec,
           genre: run.spec.genre,
           display_title: run.spec.title,

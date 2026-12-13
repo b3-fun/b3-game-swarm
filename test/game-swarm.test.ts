@@ -571,3 +571,48 @@ test("a timed coin hunt can switch to treasure chests and back without losing it
     db.close();
   }
 });
+
+test("workspace revisions preserve each playable parent, branch and export the selected build", async () => {
+  const { db, app, orchestrator } = makeTestHarness();
+  const post = (path:string, data:unknown) => app.request(path, {
+    method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(data),
+  });
+  try {
+    const remix = "invent an entirely different puzzle system";
+    const noChange = "Please change the title typography";
+    const unsupported = await post("/api/runs", {prompt: sailingBrief + "\n" + noChange, remix:noChange});
+    assert.equal(unsupported.status, 422);
+    assert.equal(db.countRuns(), 0);
+    assert.equal((await post("/api/runs", {prompt: sailingBrief + "\n" + remix, remix})).status,422);
+    const base = await orchestrator.launchBuild({prompt:sailingBrief}).completion;
+    const edit = async (id:string, mod_prompt:string) => {
+      const response = await post("/api/runs/" + id + "/mod", {mod_prompt, branch:true});
+      assert.equal(response.status, 201);
+      const {run} = await response.json() as {run:{id:string}};
+      const result = await orchestrator.waitForRun(run.id);
+      assert.ok(result);
+      assert.equal(result.status, "completed");
+      assert.equal(result.parent_run_id, id);
+      return result;
+    };
+    const red = await edit(base.id, "Red sails at sunset");
+    const next = await edit(red.id, "Set a 40 second timer");
+    const blue = await edit(base.id, "Blue sails, night storm");
+    assert.equal(red.spec.assets.hero.accent_color, "#ce272f");
+    assert.equal(next.spec.assets.hero.accent_color, "#ce272f");
+    assert.equal(next.spec.voyage?.time_limit_s, 40);
+    assert.equal(blue.spec.assets.hero.accent_color, "#205ac7");
+    assert.equal(blue.spec.mod_history.length, 1);
+    assert.equal(next.spec.mod_history.length, 2);
+    assert.deepEqual(db.getRun(base.id)?.spec, base.spec);
+    assert.deepEqual(db.getRun(red.id)?.spec, red.spec);
+    for (const run of [red,next,blue]) {
+      const response = await app.request("/api/runs/" + run.id + "/export/game.html");
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), exportGame(run.spec));
+    }
+  } finally {
+    await orchestrator.shutdown();
+    db.close();
+  }
+});

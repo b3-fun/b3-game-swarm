@@ -18,6 +18,7 @@ export interface FreeformGame {
   steps: Array<{ role: string; summary: string }>;
   mode: "live" | "demo";
   probe?: "runner" | "race";
+  remix?: string[];
   players?: 1 | 2;
 }
 

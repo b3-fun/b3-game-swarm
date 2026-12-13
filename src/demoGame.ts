@@ -119,11 +119,22 @@ export function demoGame(prompt: string, previous = ""): FreeformGame | null {
   let difficulty = Number(stored?.[3] ?? (golf?2:6));
   if (/\b(harder|hard|more|difficult)\b/i.test(prompt)) difficulty = golf?3:8;
   if (/\b(easier|easy|less|fewer)\b/i.test(prompt)) difficulty = golf?1:4;
+  const count = prompt.toLowerCase().match(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fourteen|sixteen)[ -](?:flower )?(pairs?|cards?|planets?)\b/);
+  if (count) {
+    const n = Number(count[1]) || "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen".split(" ").indexOf(count[1]);
+    difficulty = count[2].startsWith("card") ? n/2 : n;
+    if (golf !== count[2].startsWith("planet") || !(golf ? [1,2,3] : [4,6,8]).includes(difficulty)) return null;
+  }
   const code = `// ${key} ${accent} ${difficulty}\nconst accent="${accent}",difficulty=${difficulty},gravity=${difficulty===3?1.45:1};\n`+(golf?orbit:pairs);
   if (previous && code===previous) return null;
   return {
     code,title:golf?"Orbit Club":"Field Notes",mode:"demo",
     controls:golf?"Drag away from the flag, then release to launch.":"Turn two cards at a time to match the flowers.",
-    steps:[{role:"Local example",summary:"Playable offline. Try making it harder or changing the main color."}],
+    remix:[difficulty === (golf?3:8) ? "Make it easier" : "Make it harder",
+      accent === palette.blue ? "Use a pink palette" : "Use a blue palette",
+      ...(golf ? [] : [difficulty === 6 ? "Eight pairs" : "Six pairs"])],
+    steps:[{role:"Local example",summary:golf
+      ? "First hole · "+difficulty+(difficulty===1?" planet":" planets")
+      : difficulty+" pairs · "+difficulty*2+" cards"}],
   };
 }

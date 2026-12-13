@@ -140,13 +140,15 @@ export function spaceRaceDraft(text:string, content:string, previous="") {
   if (previous===code) return null;
   const local = course.players===2;
   return {code,title:course.title,players:course.players,probe:"race" as const,
+    remix:[local?"Solo vs CPU":"Local two player",course.pace===410?"Make it slower":"Make it faster",
+      course.sky==="dusk"?"Aurora sky":"Sunset sky",course.laps===2?"Three laps":"Two laps"],
     controls:(local ? "Local 2P · P1 A/D · P2 ←/→. Drag on your half." : "Solo vs CPU · Steer with A/D, ←/→ or drag on the left.")+
       " Gold rings boost. Dodge rocks. Tap or Space for a rematch."};
 }
 
 export function demoRace(text:string, previous="") {
   const built=spaceRaceDraft(text,JSON.stringify(sample),previous);
-  return built && {...built,mode:"demo" as const,steps:[{role:"Local example",summary:"Two pilots on one screen. Try a different pace, palette or lap count."}]};
+  return built && {...built,mode:"demo" as const,steps:[{role:"Local example",summary:built.players===2?"Two players on one screen.":"Solo against the computer."}]};
 }
 
 const game=String.raw`
