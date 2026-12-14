@@ -539,6 +539,7 @@ export class GameSwarmOrchestrator {
         number,
         Promise<{
           data: Record<string, unknown>;
+          served_model?: string;
           infer_ms: number;
           prompt_tokens: number;
           completion_tokens: number;
@@ -559,6 +560,7 @@ export class GameSwarmOrchestrator {
         const p = this.#chatWithRetry(inferSem, messages, temp, maxTokens, signal)
           .then((res) => ({
             data: parseJsonLoose(res.content),
+            served_model: res.served_model,
             infer_ms: res.duration_ms,
             prompt_tokens: res.prompt_tokens,
             completion_tokens: res.completion_tokens,
@@ -781,6 +783,7 @@ export class GameSwarmOrchestrator {
                   const inferRes = await (inferPromises.get(role.agent_index) ??
                     Promise.resolve({
                       data: {} as Record<string, unknown>,
+                      served_model: undefined,
                       infer_ms: 0,
                       prompt_tokens: 0,
                       completion_tokens: 0,
@@ -878,6 +881,7 @@ export class GameSwarmOrchestrator {
                   completedAgents += 1;
 
                   agentRecord.status = "done";
+                  agentRecord.served_model = inferRes.served_model;
                   agentRecord.infer_ms = inferRes.infer_ms;
                   agentRecord.exec_ms = execMs;
                   agentRecord.total_ms = totalAgtMs;
@@ -893,6 +897,7 @@ export class GameSwarmOrchestrator {
                     sandbox_id: sbx.id,
                     status: "done",
                     infer_ms: inferRes.infer_ms,
+                    served_model: agentRecord.served_model,
                     exec_ms: execMs,
                     total_ms: totalAgtMs,
                     prompt_tokens: inferRes.prompt_tokens,

@@ -230,13 +230,14 @@ test("the browser receives progress and a verified result from split SSE records
         controller.enqueue(encoder.encode(payload.slice(23)+"data: [DONE]\n\n"));
         controller.close();
       }
-    }), {headers:{"content-type":"text/event-stream; charset=utf-8"}});
+    }), {headers:{"content-type":"text/event-stream; charset=utf-8","x-b3os-model":"b3os/example-9b"}});
   });
   const response=await app.request("/api/create",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/x-ndjson"},body:JSON.stringify({prompt:"make snake"})});
   assert.equal(response.headers.get("content-type"),"application/x-ndjson");
   const events=(await response.text()).trim().split("\n").map(s=>JSON.parse(s));
   assert.equal(events.at(-1).data.code,snake);
   assert.ok(events.some(e=>e.characters === draft.length));
+  assert.ok(events.some(e=>e.message === "Model used" && e.detail === "b3os/example-9b"));
   assert.equal(events[0].tool,"Inference");
   assert.equal(events.at(-2).tool,"Compiler");
   assert.doesNotMatch(JSON.stringify(events.slice(0,-1)),/make snake|ctx.fill|mock-provider-key/);

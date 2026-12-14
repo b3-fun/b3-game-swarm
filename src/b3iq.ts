@@ -70,7 +70,14 @@ export interface ChatCompletionParams {
   signal?: AbortSignal;
 }
 
+// Save only public model identifiers, never a raw response or gateway metadata.
+function modelId(value: unknown): string | undefined {
+  return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._/:+-]{0,127}$/.test(value)
+    && !/^(?:b3os|b3iq)\/default$/.test(value) ? value : undefined;
+}
+
 export interface ChatCompletionResult {
+  served_model?: string;
   content: string;
   duration_ms: number;
   prompt_tokens: number;
@@ -367,6 +374,7 @@ export class HttpB3IQClient implements B3IQClient {
       // Do not expose token text, reasoning or source before validation. Only
       // aggregate sizes from the content channel are suitable for a public log.
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let servedModel = modelId(res.headers.get("x-b3os-model"));
       let content = "", pending = "", done = false, promptTokens = 0, completionTokens = 0;
       try {
         while (!done) {
@@ -386,6 +394,7 @@ export class HttpB3IQClient implements B3IQClient {
               const code = !content && typeof part.error.code === "string" ? part.error.code : "stream_interrupted";
               throw new B3IQError(502, code, "Inference stream interrupted");
             }
+            servedModel ??= modelId(part.model);
             const delta = part.choices?.[0]?.delta?.content;
             if (typeof delta === "string" && delta) {
               content += delta;
@@ -402,7 +411,7 @@ export class HttpB3IQClient implements B3IQClient {
       }
       if (!content.trim()) throw new B3IQError(502, "empty_completion", "Inference returned no game");
       return {
-        content, model: params.model, duration_ms: roundMs(performance.now()-started),
+        content, model: servedModel || params.model, served_model: servedModel, duration_ms: roundMs(performance.now()-started),
         prompt_tokens: promptTokens, completion_tokens: completionTokens,
       };
     }
@@ -428,13 +437,15 @@ export class HttpB3IQClient implements B3IQClient {
       throw new B3IQError(502, "empty_completion", "Inference endpoint returned empty message content");
     }
 
+    const servedModel = modelId(res.headers.get("x-b3os-model")) || modelId(data.model);
     return {
       content,
       duration_ms,
       prompt_tokens: typeof data.usage?.prompt_tokens === "number" ? data.usage.prompt_tokens : 0,
       completion_tokens:
         typeof data.usage?.completion_tokens === "number" ? data.usage.completion_tokens : 0,
-      model: data.model || params.model,
+      model: servedModel || params.model,
+      served_model: servedModel,
     };
   }
 }

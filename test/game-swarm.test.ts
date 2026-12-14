@@ -130,6 +130,8 @@ test("real Python STUDIO_WORKER_PY executes 500-tick QA simulation across all 5 
 test("40-agent Studio build orchestrates 41 VMs in 4x10 pipelined COW waves with peak <= 21 and 0 leaked VMs", async () => {
   const { db, client, orchestrator } = makeTestHarness();
   try {
+    const chat = client.chatCompletion.bind(client);
+    client.chatCompletion = async params => ({...await chat(params), served_model: "b3os/fixture"});
     const events: RunEvent[] = [];
     const { run, completion } = orchestrator.launchBuild({
       prompt: PRESETS[0].prompt,
@@ -142,6 +144,7 @@ test("40-agent Studio build orchestrates 41 VMs in 4x10 pipelined COW waves with
 
     assert.equal(finished.status, "completed");
     assert.equal(finished.swarm_size, 40);
+    assert.equal(db.getRun(run.id)?.agents[0].served_model, "b3os/fixture");
     assert.equal(finished.vms_spawned, 41);
     assert.equal(finished.vms_cleaned, 41);
     assert.ok(finished.peak_active_vms <= 21, `Expected peak <= 21, got ${finished.peak_active_vms}`);

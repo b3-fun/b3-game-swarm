@@ -679,6 +679,9 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
             attempt--;
             continue;
           }
+          if ("served_model" in result && result.served_model) {
+            notify("Inference", "Model used", result.served_model);
+          }
           if (/^decline\.?$/i.test(result.content.trim())) {
             return c.json({ error: "unsupported_prompt", detail: "Try an original game idea with a clear goal." }, 422);
           }

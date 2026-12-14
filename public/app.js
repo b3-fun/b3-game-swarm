@@ -330,7 +330,7 @@ function renderAgent(index, agents = crew, run = appState.activeRun) {
     ${run?.mod_prompt && run.spec.mod_history?.length ? `<p>${escapeHtml(run.spec.mod_history.at(-1).changes?.join(" · "))}</p>` : ""}
     ${Object.keys(settings).length ? `<h3>${caption}</h3><dl>${Object.entries(settings).map(([key,value])=>kv(key,value)).join("")}</dl>` : ""}
     ${result ? `<details><summary>${agent.qa_result ? "Playtest data" : "Agent output"}</summary><pre>${escapeHtml(JSON.stringify(result, null, 2))}</pre></details>` : ""}
-    <details><summary>Run details</summary><dl>${kv("Wave", agent.wave_index + 1)}${runtime}${agent.sha256 ? kv("Digest", agent.sha256) : ""}</dl></details>`;
+    <details><summary>Run details</summary><dl>${kv("Wave", agent.wave_index + 1)}${runtime}${!isDemo && agent.served_model ? kv("Model", agent.served_model) : ""}${agent.sha256 ? kv("Digest", agent.sha256) : ""}</dl></details>`;
   if (!$("agent-dialog").open) $("agent-dialog").showModal();
 }
 

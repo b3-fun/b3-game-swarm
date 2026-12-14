@@ -243,6 +243,7 @@ export interface AgentTaskRecord {
   wave_index: number;
   sandbox_id: string | null;
   status: AgentStatus;
+  served_model?: string;
   infer_ms: number | null;
   exec_ms: number | null;
   total_ms: number | null;

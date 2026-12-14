@@ -89,6 +89,7 @@ export class GameSwarmDB {
         sandbox_id TEXT,
         status TEXT NOT NULL,
         infer_ms REAL,
+        served_model TEXT,
         exec_ms REAL,
         total_ms REAL,
         prompt_tokens INTEGER NOT NULL DEFAULT 0,
@@ -105,6 +106,10 @@ export class GameSwarmDB {
       CREATE INDEX IF NOT EXISTS idx_runs_created_at ON runs(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_agents_run ON agents(run_id, agent_index);
     `);
+    // Older builds remain readable, with no inferred identity for prior runs.
+    if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('agents') WHERE name='served_model'").get()) {
+      this.#db.exec("ALTER TABLE agents ADD COLUMN served_model TEXT");
+    }
   }
 
   ping(): boolean {
@@ -197,9 +202,9 @@ export class GameSwarmDB {
     const insertAgent = this.#db.prepare(
       `INSERT INTO agents (
         id, run_id, agent_index, dept_id, dept_name, role_id, role_title, wave_index,
-        sandbox_id, status, infer_ms, exec_ms, total_ms, prompt_tokens, completion_tokens,
+        sandbox_id, status, infer_ms, served_model, exec_ms, total_ms, prompt_tokens, completion_tokens,
         output_summary, payload_json, qa_result_json, sha256, error_message, started_at, finished_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
 
     for (const agt of run.agents) {
@@ -215,6 +220,7 @@ export class GameSwarmDB {
         agt.sandbox_id,
         agt.status,
         agt.infer_ms,
+        agt.served_model ?? null,
         agt.exec_ms,
         agt.total_ms,
         agt.prompt_tokens,
@@ -304,6 +310,7 @@ export class GameSwarmDB {
     patch: Partial<{
       sandbox_id: string | null;
       status: AgentStatus;
+      served_model: string;
       infer_ms: number | null;
       exec_ms: number | null;
       total_ms: number | null;
@@ -327,6 +334,7 @@ export class GameSwarmDB {
 
     if (patch.sandbox_id !== undefined) mapField("sandbox_id", patch.sandbox_id);
     if (patch.status !== undefined) mapField("status", patch.status);
+    if (patch.served_model !== undefined) mapField("served_model", patch.served_model);
     if (patch.infer_ms !== undefined) mapField("infer_ms", patch.infer_ms);
     if (patch.exec_ms !== undefined) mapField("exec_ms", patch.exec_ms);
     if (patch.total_ms !== undefined) mapField("total_ms", patch.total_ms);
@@ -432,6 +440,7 @@ export class GameSwarmDB {
       wave_index: Number(row.wave_index ?? 0),
       sandbox_id: row.sandbox_id ? String(row.sandbox_id) : null,
       status: String(row.status) as AgentStatus,
+      served_model: typeof row.served_model === "string" ? row.served_model : undefined,
       infer_ms: typeof row.infer_ms === "number" ? row.infer_ms : null,
       exec_ms: typeof row.exec_ms === "number" ? row.exec_ms : null,
       total_ms: typeof row.total_ms === "number" ? row.total_ms : null,
