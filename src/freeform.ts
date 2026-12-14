@@ -622,6 +622,12 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
         if (/\b(?:orders?|restaurant|ingredients?|recipes?|sequence|match(?:ing)?|customers?|guesses|combination|lock)\b/i.test(prompt)) {
           advice.push("Keep every choice visible, including inactive shapes. For memory sequences briefly highlight one at a time, then switch from WATCH to YOUR TURN, showing completed steps without revealing the answer. For order matching keep the required order visible. For deduction games show all choices and previous guesses with feedback. Share one list of tile positions between drawing and hit-testing. Allow a mistake to be corrected. Initialize the first round before returning the loop. Keep feedback onscreen using dt.");
         }
+        if (/\b(?:catch(?:ing)?|collect(?:ing)?)\b/i.test(prompt) && /\b(?:drops?|dropping|fall|falls|falling|raining|rain down)\b/i.test(prompt)) {
+          advice.push("Falling objects: draw the requested object with at least three recognizable details in a reusable helper. Draw the catcher as a shaped container with a rim, material texture and shadow. Give it a generous opening matching the collision width. Place an illustrated setting behind the action, using the theme in the request. Keep the play area uncluttered. Honor requested controls and add horizontal drag. Check catches as the object crosses the rim, remove each catch or miss exactly once, and reset on a new press after game over. Use the requested loss condition.");
+          if (/\b(?:apples?|pears?|fruits?)\b/i.test(prompt)) {
+            advice.push("For orchard fruit, draw stems, leaves and highlights. Use distant rolling hills and trees behind the fruit unless the brief specifies another setting.");
+          }
+        }
         const messages: ChatMessage[] = [
           { role: "system", content: [INSTRUCTIONS,...advice].join("\n") },
           { role: "user", content: JSON.stringify({ prompt, ...(previous ? { previous } : {}) }) },

@@ -571,3 +571,12 @@ test("offline remixes honor card and planet counts and suggest meaningful next e
   assert.match(golf.code, /difficulty=3/);
   assert.equal(calls.length,0);
 });
+
+test("falling-object games receive art, collision and reset guidance without changing the brief", async t => {
+  const { post, calls } = setup(t, () => completion(draft));
+  const prompt = "Catch falling stars in a jar. End after three misses.";
+  await post({ prompt });
+  assert.equal(JSON.parse(calls[0].messages[1].content).prompt, prompt);
+  assert.match(calls[0].messages[0].content, /Falling objects:/);
+  assert.match(calls[0].messages[0].content, /crosses the rim/);
+});
