@@ -7,7 +7,7 @@ import { compileFunction, Script } from "node:vm";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { B3IQError, HttpB3IQClient, type ChatMessage } from "./b3iq.ts";
+import { B3IQError, HttpB3IQClient, type B3IQClient, type ChatMessage } from "./b3iq.ts";
 import type { AppConfig } from "./config.ts";
 import { demoGame } from "./demoGame.ts";
 
@@ -490,9 +490,9 @@ function needsScroll(prompt: string): boolean {
 // The public diagnostic is allowlisted. Provider details may contain request
 // text or account information. Only retry pre-generation capacity rejections.
 const capacityCodes = new Set(["concurrency_limited","no_capacity","model_unavailable","service_unavailable",
-  "node_unavailable","model_busy","server_overloaded","overloaded","http_503","http_502","http_429"]);
+  "node_unavailable","model_busy","server_overloaded","overloaded"]);
 function canRetry(err:B3IQError) {
-  return [429,500,502,503].includes(err.status) && capacityCodes.has(err.code) && (err.retryAfterMs ?? 0)<=2000;
+  return err.status!==null && [429,500,502,503].includes(err.status) && capacityCodes.has(err.code) && (err.retryAfterMs ?? 0)<=2000;
 }
 function inferenceIssue(err:B3IQError) {
   if (err.status===401 || err.status===403) return {error:"inference_access", detail:"The builder cannot access inference. Check the deployment credentials."};
@@ -503,8 +503,11 @@ function inferenceIssue(err:B3IQError) {
   return {error:"inference_failed", detail:"The model service could not complete this build. Try again shortly."};
 }
 
-export function registerFreeform(app: Hono, config: AppConfig): void {
-  const client = new HttpB3IQClient(config);
+export function registerFreeform(
+  app: Hono,
+  config: AppConfig,
+  client: Pick<B3IQClient, "chatCompletion"> = new HttpB3IQClient(config),
+): void {
   const maxActive = Math.max(1, Math.min(2, config.inferConcurrency));
   let active = 0;
   const calls: number[] = [];
@@ -752,7 +755,8 @@ export function registerFreeform(app: Hono, config: AppConfig): void {
         if (err instanceof Error && ["AbortError", "TimeoutError"].includes(err.name)) {
           return c.json({ error: "timeout", detail: "The build timed out. Try a smaller change." }, 504);
         }
-        if (err instanceof B3IQError) {
+        // A failure with no answer from the API (a lost connection, a broken stream) is not an inference issue.
+        if (err instanceof B3IQError && err.status!==null) {
           const issue=inferenceIssue(err);
           notify("Inference","Generation stopped",issue.detail,"error");
           return c.json(issue, err.status===429 ? 429 : err.status===503 ? 503 : 502);

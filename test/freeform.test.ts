@@ -1,25 +1,31 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { Hono } from "hono";
+import { HttpB3IQClient } from "../src/b3iq.ts";
 import { loadConfig } from "../src/config.ts";
 import { registerFreeform, type FreeformGame } from "../src/freeform.ts";
 
-type Call = { max_tokens: number; messages: Array<{ role: string; content: string }> };
+type Call = { max_tokens: number; stream?: boolean; messages: Array<{ role: string; content: string }> };
 
-function setup(t: TestContext, reply: (call: Call, count: number) => Response | Promise<Response>, demo = false) {
+function setup(_t: TestContext, reply: (call: Call, count: number) => Response | Promise<Response>, demo = false) {
   const app = new Hono();
   const calls: Call[] = [];
-  const config = loadConfig({
-    B3IQ_API_URL: "https://test.invalid", B3IQ_API_KEY: "mock-provider-key",
-    DEMO_MODE: demo ? "1" : "0", INFER_CONCURRENCY: "1",
-  }, []);
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    assert.equal(url, "https://test.invalid/v1/infer/chat/completions");
-    const body = JSON.parse(String(init.body));
-    calls.push(body);
-    return reply(body, calls.length);
+  const config = loadConfig({ DEMO_MODE: demo ? "1" : "0", INFER_CONCURRENCY: "1" }, []);
+  const client = new HttpB3IQClient(config, {
+    nodeUrl: "https://test.invalid",
+    apiKey: "mock-provider-key",
+    fetch: async (url, init) => {
+      assert.equal(String(url), "https://test.invalid/v1/infer/chat/completions");
+      const body: Call = JSON.parse(String(init?.body));
+      calls.push(body);
+      const res = await reply(body, calls.length);
+      // The API answers a request for a stream with events, so a completion a test gives as JSON is sent as one.
+      if (!body.stream || !res.ok || !res.headers.get("content-type")?.startsWith("application/json")) return res;
+      const { choices: [{ message: { content } }], usage } = await res.json();
+      return eventStream({ choices: [{ delta: { content } }] }, { choices: [], usage });
+    },
   });
-  registerFreeform(app, config);
+  registerFreeform(app, config, client);
   const post = (body: unknown) => app.request("/api/create", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
@@ -28,6 +34,13 @@ function setup(t: TestContext, reply: (call: Call, count: number) => Response | 
 
 function completion(content: string, tokens = 300) {
   return Response.json({ choices: [{ message: { content } }], usage: { completion_tokens: tokens } });
+}
+
+/** A streamed completion: one event for each chunk, then `[DONE]`. */
+function eventStream(...chunks: unknown[]) {
+  return new Response(chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("") + "data: [DONE]\n\n", {
+    headers: { "content-type": "text/event-stream" },
+  });
 }
 
 const snake = `let snake = [[10,8]], elapsed = 0, dx=1, dy=0, apple=[14,8];
@@ -222,7 +235,7 @@ test("browser failures are bounded data and include the original prompt on repai
 test("the browser receives progress and a verified result from split SSE records, never a raw draft", async t => {
   const {app,calls}=setup(t, () => {
     const payload = ["// Title: Orchard\n", draft.slice(draft.indexOf("// Controls:"))]
-      .map(content => "data: " + JSON.stringify({choices:[{delta:{content}}]})+"\r\n\r\n").join("");
+      .map(content => "data: " + JSON.stringify({model:"b3os/example-9b",choices:[{delta:{content}}]})+"\r\n\r\n").join("");
     const encoder = new TextEncoder();
     return new Response(new ReadableStream({
       start(controller) {
@@ -230,7 +243,7 @@ test("the browser receives progress and a verified result from split SSE records
         controller.enqueue(encoder.encode(payload.slice(23)+"data: [DONE]\n\n"));
         controller.close();
       }
-    }), {headers:{"content-type":"text/event-stream; charset=utf-8","x-b3os-model":"b3os/example-9b"}});
+    }), {headers:{"content-type":"text/event-stream; charset=utf-8"}});
   });
   const response=await app.request("/api/create",{method:"POST",headers:{"Content-Type":"application/json","Accept":"application/x-ndjson"},body:JSON.stringify({prompt:"make snake"})});
   assert.equal(response.headers.get("content-type"),"application/x-ndjson");
@@ -455,7 +468,7 @@ test("capacity retry preserves the same design request and emits a safe progress
 });
 
 test("persistent capacity pressure stops after two retries, without a generic failure or invalid draft", async t => {
-  const {post,calls}=setup(t,()=>Response.json({error:{code:"no_capacity"}},{status:503}));
+  const {post,calls}=setup(t,()=>Response.json({error:{code:"no_capacity",message:"No capacity"}},{status:503}));
   const res=await post({prompt:"Make a tiny maze"});
   assert.equal(res.status,503);
   assert.equal((await res.json() as {error:string}).error,"inference_capacity");
@@ -464,10 +477,10 @@ test("persistent capacity pressure stops after two retries, without a generic fa
 
 test("never replays an access error, quota error, long Retry-After or a partially streamed generation", async t=>{
   const replies=[
-    Response.json({error:{code:"private_code"}},{status:403}),
-    Response.json({error:{code:"insufficient_quota"}},{status:429}),
-    Response.json({error:{code:"no_capacity"}},{status:503,headers:{"retry-after":"60"}}),
-    new Response('data: {"choices":[{"delta":{"content":"let game"}}]}\n\ndata: {"error":{"code":"concurrency_limited"}}\n\n',{headers:{"content-type":"text/event-stream"}})
+    Response.json({error:{code:"private_code",message:"Forbidden"}},{status:403}),
+    Response.json({error:{code:"insufficient_quota",message:"Quota used up"}},{status:429}),
+    Response.json({error:{code:"no_capacity",message:"No capacity"}},{status:503,headers:{"retry-after":"60"}}),
+    new Response('data: {"choices":[{"delta":{"content":"let game"}}]}\n\ndata: {"error":{"code":"concurrency_limited","message":"Busy"}}\n\n',{headers:{"content-type":"text/event-stream"}})
   ];
   const {app,calls}=setup(t,()=>replies.shift()!);
   for(const reason of ["inference_access","inference_quota","inference_capacity","stream_interrupted"]){
@@ -579,4 +592,26 @@ test("falling-object games receive art, collision and reset guidance without cha
   assert.equal(JSON.parse(calls[0].messages[1].content).prompt, prompt);
   assert.match(calls[0].messages[0].content, /Falling objects:/);
   assert.match(calls[0].messages[0].content, /crosses the rim/);
+});
+
+test("a build with no answer from the API reports a timeout or an unavailable builder, never an inference issue", async t => {
+  const refused = setup(t, () => { throw new TypeError("fetch failed"); });
+  const res = await refused.post({ prompt: "build snake" });
+  assert.equal(res.status, 502);
+  assert.equal((await res.json() as { error: string }).error, "generation_failed");
+  assert.equal(refused.calls.length, 1);
+
+  const app = new Hono();
+  const config = loadConfig({ DEMO_MODE: "0", INFER_TIMEOUT_MS: "40" }, []);
+  registerFreeform(app, config, new HttpB3IQClient(config, {
+    nodeUrl: "https://test.invalid",
+    fetch: (_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    }),
+  }));
+  const late = await app.request("/api/create", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt: "build snake" }),
+  });
+  assert.equal(late.status, 504);
+  assert.equal((await late.json() as { error: string }).error, "timeout");
 });
