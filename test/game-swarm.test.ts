@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createApp } from "../src/app.ts";
-import { parseServerTiming } from "../src/b3iq.ts";
+import { HttpB3IQClient, parseServerTiming } from "../src/b3iq.ts";
 import {
   STUDIO_WORKER_PY,
   mergeDepartmentOutputs,
@@ -617,5 +617,145 @@ test("workspace revisions preserve each playable parent, branch and export the s
   } finally {
     await orchestrator.shutdown();
     db.close();
+  }
+});
+
+/** A client that sends to `reply`, with every request it made in `sent`. */
+function clientFor(reply: () => Response) {
+  const sent: Array<{ method?: string; url: string; body: unknown }> = [];
+  const client = new HttpB3IQClient({ inferTimeoutMs: 1000 }, {
+    nodeUrl: "https://local.invalid",
+    fetch: async (url, init) => {
+      const text = String(init?.body ?? "");
+      const body = text.startsWith("{") ? JSON.parse(text) : text;
+      sent.push({ method: init?.method, url: url.replace("https://local.invalid", ""), body });
+      return reply();
+    },
+  });
+  return { client, sent };
+}
+
+function problem(status: number, code: string) {
+  return Response.json(
+    { type: "https://docs.b3iq.org/errors#" + code, title: code, status, code, detail: code },
+    { status, headers: { "content-type": "application/problem+json" } },
+  );
+}
+
+test("sandbox calls send what the API takes and keep the client's result shapes", async () => {
+  const replies: Response[] = [];
+  const { client, sent } = clientFor(() => replies.shift() ?? assert.fail("unexpected request"));
+  const next = () => sent.splice(0);
+
+  const params = {
+    template: "code-interpreter", vcpu: 1, memory_mib: 512, timeout_s: 180, forkable: true,
+    egress: { mode: "deny" as const }, metadata: { run: "r1" },
+  };
+  replies.push(Response.json({ id: "sbx_parent", object: "sandbox", status: "running", forkable: true }));
+  assert.equal((await client.createSandbox(params)).sandbox.id, "sbx_parent");
+  assert.deepEqual(next(), [{ method: "POST", url: "/v1/sandboxes", body: { ...params, on_idle: "stop" } }]);
+
+  replies.push(Response.json({ object: "file", path: "/workspace/studio_worker.py" }));
+  await client.writeFile("sbx_parent", "/workspace/studio_worker.py", "print(1)");
+  assert.deepEqual(next(), [{
+    method: "PUT", url: "/v1/sandboxes/sbx_parent/files?path=%2Fworkspace%2Fstudio_worker.py&mkdir=1", body: "print(1)",
+  }]);
+
+  const forks = (...ids: string[]) => Response.json(
+    { object: "list", data: ids.map((id) => ({ id, object: "sandbox", status: "running" })) },
+    { headers: { "server-timing": "pause;dur=0.22, copy;dur=114.8, total;dur=165.4" } },
+  );
+  replies.push(forks("sbx_a", "sbx_b"));
+  const forked = await client.forkSandbox("sbx_parent", 2, { run: "r1" });
+  assert.deepEqual(forked.sandboxes.map((sandbox) => sandbox.id), ["sbx_a", "sbx_b"]);
+  assert.deepEqual(forked.server_timing, [
+    { name: "pause", dur_ms: 0.22 }, { name: "copy", dur_ms: 114.8 }, { name: "total", dur_ms: 165.4 },
+  ]);
+  assert.deepEqual(next(), [{ method: "POST", url: "/v1/sandboxes/sbx_parent/fork", body: { count: 2, metadata: { run: "r1" } } }]);
+  replies.push(forks("sbx_a"));
+  await assert.rejects(client.forkSandbox("sbx_parent", 2), { status: 502, code: "invalid_fork_response" });
+  next();
+
+  // A command killed by a signal has no exit code.
+  replies.push(Response.json({
+    object: "exec_result", exit_code: null, signal: "KILL", timed_out: false, stdout: "{}", stderr: "",
+    stdout_truncated: false, stderr_truncated: false, duration_ms: 12.3456,
+  }));
+  const killed = await client.execCommand("sbx_a", ["python3", "studio_worker.py"], { cwd: "/workspace", timeoutMs: 5000 });
+  assert.deepEqual(
+    [killed.exit_code, killed.signal, killed.timed_out, killed.stdout, killed.duration_ms], [null, "KILL", false, "{}", 12.35],
+  );
+  assert.deepEqual(next(), [{
+    method: "POST", url: "/v1/sandboxes/sbx_a/exec", body: { cmd: ["python3", "studio_worker.py"], cwd: "/workspace", timeout_ms: 5000 },
+  }]);
+
+  replies.push(problem(404, "sandbox_not_found"), problem(403, "forbidden"));
+  await client.deleteSandbox("sbx_a");
+  await assert.rejects(client.deleteSandbox("sbx_b"), { status: 403, code: "forbidden" });
+  assert.deepEqual(next().map((call) => [call.method, call.url]), [["DELETE", "/v1/sandboxes/sbx_a"], ["DELETE", "/v1/sandboxes/sbx_b"]]);
+});
+
+test("a completion is sent once, and a refusal keeps its status, code and Retry-After", async () => {
+  const request = { model: "b3os/default", messages: [{ role: "user" as const, content: "hi" }], temperature: 0.2 };
+  const answered = clientFor(() => Response.json(
+    { model: "b3os/default", choices: [{ message: { content: "A plan" } }], usage: { prompt_tokens: 9, completion_tokens: 3 } },
+    { headers: { "x-b3os-model": "b3os/served-9b" } },
+  ));
+  const result = await answered.client.chatCompletion(request);
+  assert.deepEqual(
+    [result.content, result.model, result.served_model, result.prompt_tokens, result.completion_tokens],
+    ["A plan", "b3os/served-9b", "b3os/served-9b", 9, 3],
+  );
+  assert.deepEqual(answered.sent, [{ method: "POST", url: "/v1/infer/chat/completions", body: { ...request, max_tokens: 130 } }]);
+
+  // The orchestrator and the builder each decide when to send a refused completion again.
+  const refused = clientFor(() => Response.json(
+    { error: { code: "concurrency_limited", message: "Busy" } }, { status: 429, headers: { "retry-after": "0" } },
+  ));
+  await assert.rejects(
+    refused.client.chatCompletion(request), { status: 429, code: "concurrency_limited", detail: "Busy", retryAfterMs: 0 },
+  );
+  assert.equal(refused.sent.length, 1);
+
+  const empty = clientFor(() => Response.json({ model: "b3os/default", choices: [{ message: { content: " " } }] }));
+  await assert.rejects(empty.client.chatCompletion(request), { status: 502, code: "empty_completion" });
+});
+
+test("a streamed completion reports its size as it grows and stops at an error event", async () => {
+  const request = { model: "b3os/default", messages: [{ role: "user" as const, content: "hi" }], temperature: 0.2, max_tokens: 900 };
+  const stream = (...events: unknown[]) => new Response(
+    events.map((event) => "data: " + JSON.stringify(event) + "\n\n").join("") + "data: [DONE]\n\n",
+    { headers: { "content-type": "text/event-stream" } },
+  );
+  const text = (content: string) => ({ model: "b3os/served-9b", choices: [{ delta: { content } }] });
+  const failure = { error: { code: "concurrency_limited", message: "Busy" } };
+
+  const sizes: number[][] = [];
+  const whole = clientFor(() => stream(
+    text("let a = 1;\n"), text("return a;"), { model: "b3os/served-9b", choices: [], usage: { prompt_tokens: 40, completion_tokens: 7 } },
+  ));
+  const result = await whole.client.chatCompletion({ ...request, onProgress: (characters, lines) => sizes.push([characters, lines]) });
+  assert.deepEqual(
+    [result.content, result.model, result.served_model, result.prompt_tokens, result.completion_tokens],
+    ["let a = 1;\nreturn a;", "b3os/served-9b", "b3os/served-9b", 40, 7],
+  );
+  assert.deepEqual(sizes, [[11, 2], [20, 2]]);
+  assert.deepEqual(whole.sent, [{ method: "POST", url: "/v1/infer/chat/completions", body: { ...request, stream: true } }]);
+
+  // An error before any text keeps its code, so a busy model can be asked again. After text it never is.
+  const streamed = (reply: Response) => clientFor(() => reply).client.chatCompletion({ ...request, onProgress: () => {} });
+  await assert.rejects(streamed(stream(failure)), { status: 502, code: "concurrency_limited" });
+  await assert.rejects(streamed(stream(text("let a"), failure)), { status: 502, code: "stream_interrupted" });
+  await assert.rejects(streamed(stream()), { status: 502, code: "empty_completion" });
+  await assert.rejects(streamed(stream(text("x".repeat(65_537)))), /Inference output too long/);
+  await assert.rejects(streamed(Response.json({ choices: [{ message: { content: "whole" } }] })), { code: "invalid_response" });
+});
+
+test("the app reaches B3IQ only through @b3iq/sdk", () => {
+  const src = new URL("../src/", import.meta.url);
+  for (const file of fs.readdirSync(src)) {
+    const code = fs.readFileSync(new URL(file, src), "utf8");
+    assert.doesNotMatch(code, /\/v1\/[a-z]/, `${file} names an API path: call it through @b3iq/sdk`);
+    assert.doesNotMatch(code, /\bfetch\(/, `${file} calls fetch: call B3IQ through @b3iq/sdk`);
   }
 });

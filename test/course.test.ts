@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
+import { HttpB3IQClient } from "../src/b3iq.ts";
 import { registerFreeform, type FreeformGame } from "../src/freeform.ts";
 import { loadConfig } from "../src/config.ts";
 import { courseBrief, courseDraft } from "../src/course.ts";
@@ -8,14 +9,14 @@ import { courseBrief, courseDraft } from "../src/course.ts";
 const prompt="An orange fox in a snowy forest. Hop over logs and pick up blueberries. Tap to jump.";
 const design={title:"Pine Valley",hero:"fox",color:"#db9d54",scene:"snow",sky:"day",obstacle:"log",pickup:"berry",speed:255,pattern:"112332"};
 
-test("runner composition and edits preserve the requested game and pass the player contract",async t=>{
+test("runner composition and edits preserve the requested game and pass the player contract",async ()=>{
   const app=new Hono();
   const briefs:string[]=[];
-  t.mock.method(globalThis,"fetch",async (_url:string,init:RequestInit)=>{
-    briefs.push(JSON.parse(String(init.body)).messages[0].content);
+  const config=loadConfig({DEMO_MODE:"0"},[]);
+  registerFreeform(app,config,new HttpB3IQClient(config,{nodeUrl:"https://test.invalid",fetch:async (_url,init)=>{
+    briefs.push(JSON.parse(String(init?.body)).messages[0].content);
     return Response.json({choices:[{message:{content:JSON.stringify(design)}}]});
-  });
-  registerFreeform(app,loadConfig({B3IQ_API_URL:"https://test.invalid",B3IQ_API_KEY:"mock-provider-key",DEMO_MODE:"0"},[]));
+  }}));
   const run=async (text:string,previous?:string)=>{
     const r=await app.request("/api/create",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({prompt:text,previous})});
     const data=await r.json() as FreeformGame;
